@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pipeline test analytics</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6fa; color: #17263b; font: 15px/1.45 system-ui, sans-serif; }
+    main { max-width: 1500px; margin: auto; padding: 18px; }
+    h1 { font-size: 1.55rem; margin: 0; } h2 { font-size: 1.12rem; margin: 0 0 10px; }
+    header, .row-flex, .controls, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    header { justify-content: space-between; } header .scope { flex: 1 1 360px; }
+    .panel, details { background: white; border: 1px solid #d5deea; border-radius: 8px; padding: 14px; margin: 12px 0; }
+    summary { cursor: pointer; font-weight: 650; } label { display: inline-block; }
+    input, select, button { font: inherit; } input:not([type=checkbox]), select { padding: 6px 8px; border: 1px solid #9aacc2; border-radius: 4px; max-width: 100%; }
+    button { cursor: pointer; background: #fff; color: #174c80; border: 1px solid #8da7c0; padding: 6px 11px; border-radius: 4px; }
+    button.primary { background: #075a9c; color: white; border-color: #075a9c; } button:disabled { opacity: .55; cursor: default; }
+    button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+    .field { display: grid; gap: 3px; } .field.wide { flex: 1 1 280px; } .muted, small { color: #50647b; }
+    #banner { background: #fff0ef; border: 2px solid #b33a32; padding: 12px; margin: 12px 0; }
+    #banner h2 { color: #8d201b; margin: 0 0 4px; }
+    #status { min-height: 1.5em; margin: 8px 0; } #storageNotice { color: #805000; }
+    #pipelinePicker { border: 1px solid #ccd7e4; max-height: 240px; overflow: auto; padding: 8px; margin: 8px 0; }
+    #pipelinePicker fieldset { border: 0; border-top: 1px solid #e0e7ef; margin: 4px 0; padding: 5px 0; }
+    #pipelinePicker legend { float: none; width: auto; font-size: 1em; font-weight: 700; margin: 0; }
+    #pipelinePicker label { display: block; padding: 2px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .metric { background: #f3f7fb; padding: 9px; border-radius: 5px; } .metric strong { display: block; font-size: 1.4rem; }
+    #latestRun { margin-top: 12px; }
+    .chart-wrap { overflow-x: auto; } svg { display: block; width: 100%; min-width: 600px; height: 260px; }
+    .legend { display: flex; gap: 18px; flex-wrap: wrap; } .pass-key { color: #087c50; } .fail-key { color: #b3261e; }
+    .daily { max-height: 190px; overflow: auto; } .table-wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; } th, td { padding: 7px; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4ed; }
+    #dailyRows tr.no-runs td, #testRows tr.outcome-other td { background: #edf0f3; }
+    #dailyRows tr.no-failures td, #testRows tr.outcome-passed td { background: #e4f4e8; }
+    #dailyRows tr.has-failures td, #testRows tr.outcome-failed td { background: #fce8e7; }
+    th button { border: 0; padding: 0; background: transparent; font-weight: 700; text-align: left; }
+    .pagination-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="scope"><h1>Pipeline test analytics</h1><div id="scope" class="muted">No dashboard loaded</div><div id="lastRefresh" class="muted">No successful refresh yet</div></div>
+    <div class="actions"><button id="refresh" type="button">Refresh</button><label><input id="auto" type="checkbox"> Auto-refresh hourly</label></div>
+  </header>
+  <section id="banner" role="alert" hidden><h2 id="bannerTitle"></h2><p id="bannerDetail"></p><div class="actions"><button id="retry" type="button">Retry</button><button id="updatePat" type="button">Update PAT</button></div></section>
+  <div id="status" role="status" aria-live="polite"></div>
+  <div id="storageNotice" role="status"></div>
+
+  <details id="settings" open>
+    <summary>Connection and dashboard selection</summary>
+    <div class="controls" style="margin-top: 12px">
+      <label class="field wide">Organization URL <input id="organization" type="url" placeholder="https://dev.azure.com/myorg" autocomplete="url"></label>
+      <label class="field wide">Personal access token (PAT) <input id="pat" type="password" autocomplete="off"></label>
+      <label><input id="remember" type="checkbox"> Remember PAT on this device</label>
+      <button id="connect" class="primary" type="button">Connect</button>
+      <button id="forget" type="button">Forget PAT</button>
+      <button id="clear" type="button">Clear saved data</button>
+    </div>
+    <p class="muted">The PAT is sent only in the authorization header. Remembering it depends on browser cookie support for this file.</p>
+    <div id="selection">
+      <label class="field wide">Search available pipelines <input id="pickerSearch" type="search" placeholder="Project, folder or pipeline"></label>
+      <div id="pipelinePicker"><span class="muted">Connect to discover projects and pipelines.</span></div>
+      <div class="controls">
+        <label class="field">Date range <select id="range"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="custom">Custom date range</option></select></label>
+        <label class="field">Start <input id="start" type="date"></label>
+        <label class="field">End <input id="end" type="date"></label>
+        <span id="timezone" class="muted"></span>
+        <button id="apply" class="primary" type="button">Apply</button>
+      </div>
+      <p class="muted">Dates include both endpoints. Changes take effect when you select Apply.</p>
+    </div>
+  </details>
+
+  <div id="dashboard" hidden>
+    <section class="panel"><h2>Summary</h2><div id="metrics" class="metrics"></div><div id="latestRun"></div></section>
+    <section class="panel">
+      <h2>Executions by build finish date</h2>
+      <div class="legend"><span class="pass-key">━━ Passed</span><span class="fail-key">┄┄ Failed</span><span class="muted">Each result counts once, including attempts.</span></div>
+      <div class="chart-wrap"><svg id="chart" role="img" aria-label="Passed and failed test executions by local build finish date"></svg></div>
+      <details class="daily"><summary>Daily values and build coverage</summary><div class="table-wrap"><table><thead><tr><th>Date</th><th>Pipeline runs</th><th>Passed</th><th>Failed</th><th>Other</th><th>Coverage</th></tr></thead><tbody id="dailyRows"></tbody></table></div></details>
+    </section>
+    <section class="panel">
+      <h2>Tests in the latest pipeline run</h2>
+      <div class="controls">
+        <label class="field">Table pipeline-name filter <input id="tablePipeline" type="search" placeholder="Filter loaded rows"></label>
+        <label class="field">Test-name search <input id="tableTest" type="search" placeholder="Filter loaded rows"></label>
+        <label class="field">Rows per page <select id="pageSize"><option>25</option><option>50</option><option>100</option></select></label>
+      </div>
+      <div class="table-wrap"><table><thead><tr>
+        <th><button data-sort="pipeline">Pipeline</button></th><th><button data-sort="name">Test name</button></th><th><button data-sort="outcome">Outcome in latest pipeline run</button></th><th><button data-sort="duration">Duration</button></th><th><button data-sort="buildNumber">Build</button></th>
+      </tr></thead><tbody id="testRows"></tbody></table></div>
+      <div class="pagination-bar"><button id="previous" type="button">Previous</button><span id="pageInfo"></span><button id="next" type="button">Next</button></div>
+    </section>
+  </div>
+</main>
+
+<script id="workerSource" type="text/plain">
+'use strict';
+let timer = null;
+let dueAt = 0;
+async function pause(ms) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) await new Promise(resolve => setTimeout(resolve, Math.min(until - Date.now(), 2147483647)));
+}
+function schedule(at) {
+  clearTimeout(timer);
+  dueAt = at || 0;
+  if (dueAt) timer = setTimeout(checkDue, Math.min(Math.max(0, dueAt - Date.now()), 2147483647));
+}
+function checkDue() {
+  if (!dueAt) return;
+  if (Date.now() >= dueAt) { dueAt = 0; postMessage({type: 'due'}); }
+  else schedule(dueAt);
+}
+function failure(status, operation, endpoint, permission) {
+  return {status, operation, endpoint, permission};
+}
+async function request(org, pat, path, params, operation, permission) {
+  const url = new URL(org + path);
+  for (const [key, value] of Object.entries({...params, 'api-version': '7.1'})) {
+    if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+  }
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let response;
+    try {
+      response = await fetch(url.href, {headers: {Authorization: 'Basic ' + btoa(':' + pat)}, credentials: 'omit', redirect: 'error', cache: 'no-store'});
+    } catch (_) {
+      if (attempt < 3) { await pause(500 * 2 ** attempt); continue; }
+      throw failure(0, operation, path, permission);
+    }
+    if (response.ok) {
+      let data;
+      try { data = await response.json(); } catch (_) { throw failure(-1, operation, path, permission); }
+      if (!data || !Array.isArray(data.value)) throw failure(-1, operation, path, permission);
+      return {items: data.value, token: response.headers.get('x-ms-continuationtoken')};
+    }
+    if ((response.status === 429 || response.status >= 500) && attempt < 3) {
+      const retry = response.headers.get('retry-after');
+      const seconds = Number(retry);
+      const delay = retry ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retry) - Date.now()) : 500 * 2 ** attempt;
+      await pause(Number.isFinite(delay) ? Math.max(0, delay) : 500 * 2 ** attempt);
+      continue;
+    }
+    throw failure(response.status, operation, path, permission);
+  }
+}
+async function continuation(org, pat, path, params, operation, permission) {
+  const items = [], seen = new Set();
+  let token;
+  do {
+    const page = await request(org, pat, path, {...params, continuationToken: token}, operation, permission);
+    items.push(...page.items);
+    token = page.token;
+    if (token && seen.has(token)) throw failure(-1, operation, path, permission);
+    if (token) seen.add(token);
+  } while (token);
+  return items;
+}
+async function offsetPages(org, pat, path, params, operation) {
+  const items = [], top = 1000, seen = new Set();
+  let skip = 0;
+  for (;;) {
+    const page = await request(org, pat, path, {...params, '$skip': skip, '$top': top}, operation, 'Test Management: Read');
+    if (!page.items.length) break;
+    for (const item of page.items) {
+      if (item.id == null || seen.has(String(item.id))) throw failure(-1, operation, path, 'Test Management: Read');
+      seen.add(String(item.id));
+    }
+    items.push(...page.items);
+    skip += page.items.length;
+  }
+  return items;
+}
+async function mapLimited(items, limit, fn) {
+  const output = new Array(items.length);
+  let index = 0;
+  await Promise.all(Array.from({length: Math.min(limit, items.length)}, async () => {
+    for (;;) {
+      const current = index++;
+      if (current >= items.length) break;
+      output[current] = await fn(items[current], current);
+    }
+  }));
+  return output;
+}
+function localDay(value) {
+  const d = new Date(value);
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+}
+function testIdentity(result) {
+  const title = result.testCaseTitle || result.testCase?.name || result.automatedTestName || '(Unnamed test)';
+  return JSON.stringify([result.automatedTestId || result.testCase?.id || '', result.automatedTestStorage || '', result.automatedTestName || '', title]);
+}
+function testName(result) {
+  const title = result.testCaseTitle || result.testCase?.name || result.automatedTestName || '(Unnamed test)';
+  const qualified = result.automatedTestName || '';
+  const storage = result.automatedTestStorage || '';
+  const name = qualified && qualified !== title ? qualified + ' — ' + title : title;
+  return name + (storage ? ' [' + storage + ']' : '');
+}
+function isLaterBuild(build, previous) {
+  if (!previous) return true;
+  const difference = Date.parse(build.finishTime) - Date.parse(previous.finishTime);
+  return difference > 0 || (difference === 0 && (Number(build.id) > Number(previous.id) ||
+    (Number(build.id) === Number(previous.id) && build.pipeline.projectId > previous.pipeline.projectId)));
+}
+function aggregate(scope, builds) {
+  const days = {};
+  for (let d = new Date(scope.start + 'T12:00:00'); localDay(d) <= scope.end; d.setDate(d.getDate() + 1)) {
+    days[localDay(d)] = {date: localDay(d), builds: 0, noTests: 0, passed: 0, failed: 0, other: 0};
+  }
+  const latest = new Map(), rows = new Map(), seen = new Set();
+  let latestBuild = null, latestRun = null;
+  for (const build of builds) {
+    const key = build.pipeline.key, day = days[localDay(build.finishTime)];
+    if (!day) continue;
+    day.builds++;
+    if (isLaterBuild(build, latest.get(key))) latest.set(key, build);
+    const counts = {passed: 0, failed: 0, other: 0};
+    let count = 0;
+    for (const entry of build.results) {
+      const r = entry.result, unique = JSON.stringify([build.pipeline.projectId, entry.runId, r.id]);
+      if (seen.has(unique)) continue;
+      seen.add(unique); count++;
+      const outcome = String(r.outcome || 'Unspecified');
+      if (outcome.toLowerCase() === 'passed') { day.passed++; counts.passed++; }
+      else if (outcome.toLowerCase() === 'failed') { day.failed++; counts.failed++; }
+      else { day.other++; counts.other++; }
+      const rowKey = JSON.stringify([key, testIdentity(r)]);
+      let row = rows.get(rowKey);
+      if (!row) {
+        row = {pipeline: build.pipeline.label, name: testName(r), pipelineKey: key,
+          disambiguator: r.automatedTestId || r.testCase?.id || '', attempts: []};
+        rows.set(rowKey, row);
+      }
+      row.attempts.push({buildId: build.id, outcome, duration: Number.isFinite(Number(r.durationInMs)) && r.durationInMs != null ? Number(r.durationInMs) : null,
+        time: r.completedDate || r.lastUpdatedDate || r.startedDate || r.createdDate || '', runId: entry.runId, id: r.id});
+    }
+    if (!count) day.noTests++;
+    if (isLaterBuild(build, latestBuild)) {
+      latestBuild = build;
+      latestRun = {buildId: build.id, projectId: build.pipeline.projectId, pipeline: build.pipeline.label,
+        buildNumber: build.buildNumber || String(build.id), finishTime: build.finishTime, result: build.result || 'unknown', counts};
+    }
+  }
+  const table = [...rows.values()].map(row => {
+    const build = latest.get(row.pipelineKey);
+    const attempts = row.attempts.filter(a => String(a.buildId) === String(build.id)).sort((a, b) =>
+      (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0) || Number(a.runId) - Number(b.runId) || Number(a.id) - Number(b.id));
+    const attempt = attempts.at(-1);
+    return {pipeline: row.pipeline, name: row.name, outcome: attempt ? attempt.outcome : 'Not run', duration: attempt ? attempt.duration : null,
+      buildNumber: build.buildNumber || String(build.id), buildId: build.id, projectId: build.pipeline.projectId,
+      pipelineKey: row.pipelineKey, disambiguator: row.disambiguator};
+  });
+  const nameCounts = new Map();
+  for (const row of table) {
+    const key = JSON.stringify([row.pipelineKey, row.name]);
+    nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+  }
+  for (const row of table) {
+    if (nameCounts.get(JSON.stringify([row.pipelineKey, row.name])) > 1) row.name += ' [ID: ' + row.disambiguator + ']';
+    delete row.pipelineKey; delete row.disambiguator;
+  }
+  const daily = Object.values(days);
+  return {scope, daily, table, latestRun, totals: daily.reduce((sum, day) => {
+    for (const key of ['builds', 'noTests', 'passed', 'failed', 'other']) sum[key] += day[key];
+    return sum;
+  }, {builds: 0, noTests: 0, passed: 0, failed: 0, other: 0}), refreshedAt: new Date().toISOString()};
+}
+async function discover(org, pat) {
+  const projects = await continuation(org, pat, '/_apis/projects', {'$top': 100}, 'Discover projects', 'Project and Team: Read');
+  const groups = await mapLimited(projects, 4, async project => {
+    const path = '/' + encodeURIComponent(project.id) + '/_apis/build/definitions';
+    const definitions = await continuation(org, pat, path, {'$top': 100}, 'Discover pipelines in ' + project.name, 'Build: Read');
+    return definitions.map(def => ({projectId: project.id, projectName: project.name, definitionId: def.id, name: def.name, path: def.path || '\\',
+      key: JSON.stringify([project.id, String(def.id)]), label: project.name + ' / ' + (def.path && def.path !== '\\' ? def.path + '\\' : '') + def.name}));
+  });
+  return groups.flat();
+}
+async function load(org, pat, scope) {
+  const projects = new Map();
+  for (const pipeline of scope.pipelines) {
+    if (!projects.has(pipeline.projectId)) projects.set(pipeline.projectId, []);
+    projects.get(pipeline.projectId).push(pipeline);
+  }
+  const groups = await mapLimited([...projects.values()], 4, async pipelines => {
+    const path = '/' + encodeURIComponent(pipelines[0].projectId) + '/_apis/build/builds';
+    const list = await continuation(org, pat, path, {definitions: pipelines.map(p => p.definitionId).join(','), statusFilter: 'completed',
+      minTime: new Date(Date.parse(scope.fromUtc) - 1).toISOString(), maxTime: scope.toUtc, queryOrder: 'finishTimeDescending', '$top': 100},
+      'Read builds in ' + pipelines[0].projectName, 'Build: Read');
+    const byId = new Map(pipelines.map(p => [String(p.definitionId), p]));
+    return list.filter(b => b.finishTime && new Date(b.finishTime).getTime() >= Date.parse(scope.fromUtc) && new Date(b.finishTime).getTime() < Date.parse(scope.toUtc) && byId.has(String(b.definition?.id)))
+      .map(b => ({id: b.id, uri: b.uri, buildNumber: b.buildNumber, finishTime: b.finishTime, result: b.result, pipeline: byId.get(String(b.definition.id))}));
+  });
+  const seenBuilds = new Set();
+  const builds = groups.flat().filter(b => {
+    const key = JSON.stringify([b.pipeline.projectId, b.id]);
+    if (seenBuilds.has(key)) return false;
+    seenBuilds.add(key); return true;
+  });
+  let completed = 0;
+  await mapLimited(builds, 4, async build => {
+    const prefix = '/' + encodeURIComponent(build.pipeline.projectId) + '/_apis/test/runs';
+    if (!build.uri) throw failure(-1, 'Read test runs for ' + build.pipeline.label, prefix, 'Test Management: Read');
+    const runs = await offsetPages(org, pat, prefix, {buildUri: build.uri}, 'Read test runs for ' + build.pipeline.label);
+    build.results = [];
+    for (const run of runs) {
+      const results = await offsetPages(org, pat, prefix + '/' + encodeURIComponent(run.id) + '/results', {}, 'Read test results for ' + build.pipeline.label);
+      for (const result of results) build.results.push({runId: run.id, result});
+    }
+    postMessage({type: 'progress', text: 'Reading build ' + (++completed) + ' of ' + builds.length});
+  });
+  return aggregate(scope, builds);
+}
+self.onmessage = async event => {
+  const msg = event.data;
+  if (msg.type === 'schedule') { schedule(msg.at); return; }
+  if (msg.type === 'checkDue') { checkDue(); return; }
+  try {
+    if (msg.type === 'discover') postMessage({type: 'discovered', id: msg.id, pipelines: await discover(msg.org, msg.pat)});
+    if (msg.type === 'load') postMessage({type: 'loaded', id: msg.id, snapshot: await load(msg.org, msg.pat, msg.scope)});
+  } catch (error) {
+    postMessage({type: 'error', id: msg.id, error: error && typeof error.status === 'number' ? error : failure(-1, msg.type === 'discover' ? 'Discover projects and pipelines' : 'Refresh dashboard', '', '')});
+  }
+};
+postMessage({type: 'ready'});
+</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const PREF_KEY = 'pipeline-dashboard-preferences-v1';
+const DB_NAME = 'pipeline-test-dashboard-v1';
+let preferences = {organization: '', selected: [], range: '7', start: '', end: '', auto: false, tablePipeline: '', tableTest: '', pageSize: '25', sort: 'pipeline', direction: 1};
+let snapshot = null, pipelines = [], token = '', authenticatedOrg = '', worker, workerUrl, active = null, requestId = 0;
+let failedOperation = null, authPaused = false, dirty = false, selectionVersion = 0, page = 1, storageMessages = new Set(), cookieOrg = '';
+let snapshotWrites = Promise.resolve();
+
+function notice(message) { storageMessages.add(message); $('storageNotice').textContent = [...storageMessages].join(' '); }
+function clearNotice(message) { storageMessages.delete(message); $('storageNotice').textContent = [...storageMessages].join(' '); }
+function normalizeOrganization(input) {
+  let url;
+  try { url = new URL(input.trim()); } catch (_) { throw new Error('Enter a valid organization URL, such as https://dev.azure.com/myorg.'); }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'dev.azure.com' || url.port || url.username || url.password || url.search || url.hash || !/^\/[A-Za-z0-9][A-Za-z0-9._-]*\/?$/.test(url.pathname))
+    throw new Error('Use https://dev.azure.com followed by a single organization name, without credentials, query, or fragment.');
+  return 'https://dev.azure.com' + url.pathname.replace(/\/$/, '');
+}
+function readPreferences() {
+  try {
+    const probe = PREF_KEY + '-probe';
+    localStorage.setItem(probe, 'ok');
+    if (localStorage.getItem(probe) !== 'ok') throw new Error('readback');
+    localStorage.removeItem(probe);
+    const saved = localStorage.getItem(PREF_KEY);
+    if (saved) preferences = {...preferences, ...JSON.parse(saved)};
+  } catch (_) { notice('Preferences could not be read or saved in browser storage.'); }
+}
+function savePreferences() {
+  try { localStorage.setItem(PREF_KEY, JSON.stringify(preferences)); }
+  catch (_) { notice('Preferences could not be saved in browser storage.'); }
+}
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('snapshots');
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('Database blocked'));
+    request.onsuccess = () => resolve(request.result);
+  });
+}
+async function databaseRequest(mode, action) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('snapshots', mode), store = tx.objectStore('snapshots');
+    const request = action(store);
+    let result;
+    request.onsuccess = () => { result = request.result; };
+    tx.oncomplete = () => { db.close(); resolve(result); };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || request.error); };
+  });
+}
+async function readSnapshot() {
+  try {
+    await databaseRequest('readwrite', store => store.put('ok', 'probe'));
+    if (await databaseRequest('readonly', store => store.get('probe')) !== 'ok') throw new Error('readback');
+    await databaseRequest('readwrite', store => store.delete('probe'));
+    return await databaseRequest('readonly', store => store.get('snapshot'));
+  } catch (_) { notice('The offline snapshot could not be read or saved in IndexedDB.'); return null; }
+}
+async function saveSnapshot(data) {
+  try {
+    snapshotWrites = snapshotWrites.catch(() => {}).then(() => databaseRequest('readwrite', store => store.put(data, 'snapshot')));
+    await snapshotWrites;
+    clearNotice('The offline snapshot could not be read or saved in IndexedDB.');
+    clearNotice('The refreshed dashboard is usable, but its offline snapshot could not be saved.');
+  } catch (_) { notice('The refreshed dashboard is usable, but its offline snapshot could not be saved.'); }
+}
+function cookieName(org) { return 'pipeline_dashboard_pat_' + Array.from(new TextEncoder().encode(org)).map(n => n.toString(16).padStart(2, '0')).join(''); }
+function readCookie(name) {
+  const part = document.cookie.split('; ').find(item => item.startsWith(name + '='));
+  return part ? decodeURIComponent(part.slice(name.length + 1)) : '';
+}
+function forgetCookie(org) {
+  if (!org) return;
+  try { document.cookie = cookieName(org) + '=; Max-Age=0; SameSite=Strict; path=/'; }
+  catch (_) { notice('A remembered PAT cookie could not be removed from browser storage.'); }
+}
+function rememberToken(org, pat) {
+  try {
+    document.cookie = 'pipeline_dashboard_probe=ok; SameSite=Strict; path=/';
+    if (readCookie('pipeline_dashboard_probe') !== 'ok') throw new Error('Cookie unavailable');
+    document.cookie = 'pipeline_dashboard_probe=; Max-Age=0; SameSite=Strict; path=/';
+    const name = cookieName(org);
+    document.cookie = name + '=' + encodeURIComponent(pat) + '; Max-Age=2592000; SameSite=Strict; path=/';
+    if (readCookie(name) !== pat) throw new Error('Cookie write failed');
+    cookieOrg = org;
+    clearNotice('Cookies are unavailable for this file; enter the PAT again after reopening.');
+  } catch (_) { notice('Cookies are unavailable for this file; enter the PAT again after reopening.'); }
+}
+function makeWorker() {
+  if (worker) worker.terminate();
+  if (workerUrl) URL.revokeObjectURL(workerUrl);
+  workerUrl = URL.createObjectURL(new Blob([$('workerSource').textContent], {type: 'text/javascript'}));
+  worker = new Worker(workerUrl);
+  worker.onmessage = handleWorkerMessage;
+  worker.onerror = () => {
+    showError({status: -1, operation: 'Start background worker', endpoint: '', permission: ''});
+    active = null;
+    worker.terminate(); worker = null;
+    setBusy(false);
+  };
+}
+function setBusy(busy) {
+  $('connect').disabled = busy; $('apply').disabled = busy; $('refresh').disabled = busy;
+}
+function cancelActive() {
+  if (!active) return;
+  active = null; requestId++; makeWorker(); setBusy(false);
+  $('status').textContent = 'Changes are pending. Apply to load the new selection.';
+}
+function markDirty() {
+  dirty = true; selectionVersion++;
+  cancelActive();
+  if (worker) worker.postMessage({type: 'schedule', at: 0});
+}
+function formatDay(date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+function datesFor(range, start, end) {
+  if (range !== 'custom') {
+    const today = new Date(); end = formatDay(today);
+    today.setDate(today.getDate() - (Number(range) - 1)); start = formatDay(today);
+  }
+  const valid = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(value + 'T00:00:00').getTime()) && formatDay(new Date(value + 'T00:00:00')) === value;
+  if (!valid(start) || !valid(end) || start > end) throw new Error('Choose a valid start and end date, with start on or before end.');
+  const from = new Date(start + 'T00:00:00'), to = new Date(end + 'T00:00:00');
+  to.setDate(to.getDate() + 1);
+  return {start, end, fromUtc: from.toISOString(), toUtc: to.toISOString()};
+}
+function syncDates() {
+  const custom = $('range').value === 'custom';
+  $('start').disabled = $('end').disabled = !custom;
+  if (!custom) { const dates = datesFor($('range').value, '', ''); $('start').value = dates.start; $('end').value = dates.end; }
+}
+function selectedPipelines() {
+  const selected = new Set(preferences.selected);
+  return pipelines.filter(p => selected.has(p.key));
+}
+function makeScope() {
+  const dates = datesFor($('range').value, $('start').value, $('end').value);
+  const chosen = selectedPipelines();
+  if (!chosen.length) throw new Error('Select at least one pipeline.');
+  return {...dates, organization: authenticatedOrg, pipelines: chosen, range: $('range').value, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Browser local time'};
+}
+function begin(kind, scope) {
+  if (active) return;
+  if (!token || !authenticatedOrg) { $('settings').open = true; $('pat').focus(); $('status').textContent = 'Enter PAT to resume live refresh.'; return; }
+  if (kind === 'load' && scope.organization !== authenticatedOrg) {
+    $('settings').open = true; $('status').textContent = 'Apply a selection for the connected organization before refreshing.'; return;
+  }
+  active = {kind, scope, id: ++requestId, version: selectionVersion};
+  if (!worker) {
+    try { makeWorker(); }
+    catch (_) { showError({status: -1, operation: 'Start background worker', endpoint: '', permission: ''}); active = null; return; }
+  }
+  setBusy(true);
+  worker.postMessage({type: 'schedule', at: 0});
+  $('status').textContent = kind === 'discover' ? 'Discovering projects and pipelines...' : 'Reading completed pipeline runs...';
+  worker.postMessage({type: kind, id: active.id, org: authenticatedOrg, pat: token, scope});
+}
+function scheduleRefresh() {
+  if (worker) worker.postMessage({type: 'schedule', at: preferences.auto && token && snapshot && !dirty && !authPaused ? Date.now() + 3600000 : 0});
+}
+function showError(error) {
+  failedOperation = active ? {kind: active.kind, scope: active.scope, version: active.version} : failedOperation;
+  $('banner').hidden = false;
+  $('retry').hidden = error.status === 401;
+  $('updatePat').hidden = error.status !== 401 && error.status !== 403;
+  let detail = error.operation + (error.endpoint ? ' (' + error.endpoint + ')' : '') + '.';
+  if (error.status === 401) { $('bannerTitle').textContent = 'Authentication failed. Azure DevOps rejected the PAT.'; authPaused = true; }
+  else if (error.status === 403) { $('bannerTitle').textContent = 'Access denied.'; detail += error.permission ? ' Required permission: ' + error.permission + '.' : ''; }
+  else if (error.status === 0) { $('bannerTitle').textContent = 'Connection could not be verified.'; detail += ' Check network access and browser cross-origin rules.'; }
+  else { $('bannerTitle').textContent = 'Azure DevOps request failed.'; detail += error.status > 0 ? ' HTTP ' + error.status + '.' : ' The response or background worker was invalid.'; }
+  if (snapshot && failedOperation?.kind === 'load') detail += ' Refresh failed at ' + new Date().toLocaleString() + '. Showing data from ' + new Date(snapshot.refreshedAt).toLocaleString() + '.';
+  $('bannerDetail').textContent = detail;
+  if (!snapshot) $('settings').open = true;
+  $('status').textContent = snapshot ? 'The previous dashboard has not been replaced.' : 'No dashboard data has been loaded.';
+}
+function clearError() { $('banner').hidden = true; failedOperation = null; authPaused = false; }
+async function handleWorkerMessage(event) {
+  const msg = event.data;
+  if (msg.type === 'ready') return;
+  if (msg.type === 'due') { if (!active && !dirty && preferences.auto && !authPaused) refreshDashboard(); return; }
+  if (msg.type === 'progress') { if (active?.kind === 'load') $('status').textContent = msg.text; return; }
+  if (!active || msg.id !== active.id) return;
+  if (msg.type === 'error') {
+    showError(msg.error); active = null; setBusy(false); makeWorker(); scheduleRefresh(); return;
+  }
+  if (msg.type === 'discovered') {
+    pipelines = msg.pipelines;
+    active = null; setBusy(false);
+    renderPicker();
+    $('status').textContent = 'Connected. Select pipelines and dates, then Apply.';
+    if (failedOperation?.kind === 'discover') clearError();
+    scheduleRefresh(); return;
+  }
+  if (msg.type === 'loaded') {
+    snapshot = msg.snapshot;
+    active = null; setBusy(false); dirty = false;
+    if (failedOperation?.kind === 'load') clearError();
+    renderSnapshot();
+    $('settings').open = false;
+    $('status').textContent = 'Dashboard refreshed.';
+    scheduleRefresh();
+    await saveSnapshot(snapshot);
+  }
+}
+function renderPicker() {
+  const root = $('pipelinePicker'); root.replaceChildren();
+  const search = $('pickerSearch').value.toLocaleLowerCase();
+  const groups = new Map();
+  for (const p of pipelines.filter(item => item.label.toLocaleLowerCase().includes(search))) {
+    if (!groups.has(p.projectId)) {
+      const fieldset = document.createElement('fieldset'), legend = document.createElement('legend');
+      legend.textContent = p.projectName; fieldset.append(legend); root.append(fieldset); groups.set(p.projectId, fieldset);
+    }
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox'; box.checked = preferences.selected.includes(p.key);
+    box.addEventListener('change', () => {
+      const set = new Set(preferences.selected); box.checked ? set.add(p.key) : set.delete(p.key);
+      preferences.selected = [...set]; savePreferences(); markDirty();
+    });
+    label.append(box, document.createTextNode(' ' + (p.path !== '\\' ? p.path + '\\' : '') + p.name));
+    groups.get(p.projectId).append(label);
+  }
+  if (!root.childElementCount) root.textContent = pipelines.length ? 'No pipelines match the search.' : 'No accessible pipeline definitions found.';
+}
+function el(tag, text, className) {
+  const node = document.createElement(tag); node.textContent = text; if (className) node.className = className; return node;
+}
+function buildTestsLink(projectId, buildId, label) {
+  const link = el('a', label);
+  link.href = snapshot.scope.organization + '/' + encodeURIComponent(projectId) + '/_build/results?buildId=' + encodeURIComponent(buildId) + '&view=ms.vss-test-web.build-test-results-tab';
+  link.target = '_blank'; link.rel = 'noopener noreferrer';
+  return link;
+}
+function renderLatestRun() {
+  const container = $('latestRun'); container.replaceChildren();
+  container.append(el('strong', 'Last completed pipeline run in selected scope'));
+  if (!snapshot.latestRun) {
+    const message = snapshot.totals.builds === 0 ? 'No pipeline runs in this period.' : 'Refresh to load last-run details for this saved snapshot.';
+    container.append(el('div', message));
+    return;
+  }
+  const run = snapshot.latestRun;
+  const results = {succeeded: 'Succeeded', partiallySucceeded: 'Partially succeeded', failed: 'Failed', canceled: 'Canceled', none: 'None', unknown: 'Unknown'};
+  const details = el('div', '');
+  details.append(document.createTextNode(run.pipeline + ' · Build '), buildTestsLink(run.projectId, run.buildId, run.buildNumber),
+    document.createTextNode(' · ' + (results[run.result] || run.result) + ' · Finished ' + new Date(run.finishTime).toLocaleString()));
+  container.append(details);
+  const counts = run.counts;
+  container.append(el('div', counts.passed + ' passed · ' + counts.failed + ' failed · ' + counts.other + ' other' +
+    (counts.passed + counts.failed + counts.other === 0 ? ' · No published tests' : '')));
+}
+function renderSnapshot() {
+  if (!snapshot) { $('dashboard').hidden = true; return; }
+  $('dashboard').hidden = false;
+  const scope = snapshot.scope;
+  $('scope').textContent = scope.organization + ' | ' + scope.start + ' to ' + scope.end + ' (' + scope.timezone + ') | ' + scope.pipelines.map(p => p.label).join(', ');
+  $('lastRefresh').textContent = 'Last successful refresh: ' + new Date(snapshot.refreshedAt).toLocaleString();
+  const metrics = $('metrics'); metrics.replaceChildren();
+  for (const [label, key] of [['Completed pipeline runs', 'builds'], ['Passed executions', 'passed'], ['Failed executions', 'failed'], ['Other outcomes', 'other'], ['Builds with no published tests', 'noTests']]) {
+    const div = el('div', '', 'metric'); div.append(el('strong', String(snapshot.totals[key])), el('span', label)); metrics.append(div);
+  }
+  renderLatestRun(); renderChart(); renderTable();
+}
+function svgNode(tag, attrs, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function renderChart() {
+  const svg = $('chart'); svg.replaceChildren();
+  const days = snapshot.daily, width = Math.max(700, days.length * 38 + 80), height = 260;
+  const left = 54, right = width - 18, top = 18, bottom = 205;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.style.minWidth = width + 'px';
+  const max = days.reduce((highest, day) => Math.max(highest, day.passed, day.failed), 1);
+  const step = Math.max(1, Math.ceil(max / 5)), ceiling = Math.ceil(max / step) * step;
+  const x = i => days.length === 1 ? (left + right) / 2 : left + i * (right - left) / (days.length - 1);
+  const y = n => bottom - n / ceiling * (bottom - top);
+  for (let tick = 0; tick <= ceiling; tick += step) {
+    svg.append(svgNode('line', {x1: left, y1: y(tick), x2: right, y2: y(tick), stroke: '#d8e1eb'}), svgNode('text', {x: left - 8, y: y(tick) + 4, 'text-anchor': 'end', fill: '#42566c', 'font-size': 12}, String(tick)));
+  }
+  for (const [key, color, dash] of [['passed', '#087c50', ''], ['failed', '#b3261e', '6 4']]) {
+    svg.append(svgNode('polyline', {points: days.map((d, i) => `${x(i)},${y(d[key])}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 3, 'stroke-dasharray': dash}));
+    days.forEach((d, i) => svg.append(svgNode('circle', {cx: x(i), cy: y(d[key]), r: 3, fill: color})));
+  }
+  const stride = Math.max(1, Math.ceil(days.length / 12));
+  days.forEach((day, i) => { if (i % stride === 0 || i === days.length - 1) svg.append(svgNode('text', {x: x(i), y: 225, 'text-anchor': 'middle', fill: '#42566c', 'font-size': 11}, day.date)); });
+  const tbody = $('dailyRows'); tbody.replaceChildren();
+  for (const day of days) {
+    const coverage = !day.builds ? 'No pipeline runs' : day.noTests === day.builds ? 'Builds ran but published no tests' : day.failed === 0 ? 'Tests ran with zero failures' : 'Tests published';
+    const tr = document.createElement('tr');
+    tr.className = !day.builds ? 'no-runs' : day.failed ? 'has-failures' : 'no-failures';
+    for (const value of [day.date, day.builds, day.passed, day.failed, day.other, coverage + (day.noTests && day.noTests !== day.builds ? ` (${day.noTests} builds without tests)` : '')]) tr.append(el('td', String(value)));
+    tbody.append(tr);
+  }
+}
+function durationText(ms) {
+  if (ms === null) return '';
+  if (ms < 1000) return Math.round(ms) + ' ms';
+  if (ms < 60000) return (ms / 1000).toFixed(2) + ' s';
+  return Math.floor(ms / 60000) + 'm ' + ((ms % 60000) / 1000).toFixed(1) + 's';
+}
+function renderTable() {
+  if (!snapshot) return;
+  const p = preferences.tablePipeline.toLocaleLowerCase(), t = preferences.tableTest.toLocaleLowerCase();
+  const rows = snapshot.table.filter(row => row.pipeline.toLocaleLowerCase().includes(p) && row.name.toLocaleLowerCase().includes(t));
+  const sort = preferences.sort, direction = preferences.direction;
+  rows.sort((a, b) => {
+    let comparison;
+    if (sort === 'duration') comparison = a.duration === null ? (b.duration === null ? 0 : 1) : b.duration === null ? -1 : a.duration - b.duration;
+    else comparison = String(a[sort]).localeCompare(String(b[sort]), undefined, {numeric: true, sensitivity: 'base'});
+    return comparison * direction || a.pipeline.localeCompare(b.pipeline) || a.name.localeCompare(b.name);
+  });
+  const size = Number(preferences.pageSize) || 25, pages = Math.max(1, Math.ceil(rows.length / size));
+  page = Math.min(page, pages);
+  const tbody = $('testRows'); tbody.replaceChildren();
+  for (const row of rows.slice((page - 1) * size, page * size)) {
+    const tr = document.createElement('tr');
+    const outcome = row.outcome.toLowerCase();
+    tr.className = outcome === 'passed' ? 'outcome-passed' : outcome === 'failed' ? 'outcome-failed' : 'outcome-other';
+    for (const value of [row.pipeline, row.name, row.outcome, durationText(row.duration)]) tr.append(el('td', value));
+    const td = document.createElement('td');
+    td.append(buildTestsLink(row.projectId, row.buildId, row.buildNumber)); tr.append(td); tbody.append(tr);
+  }
+  if (!rows.length) { const tr = document.createElement('tr'), td = el('td', 'No matching tests.'); td.colSpan = 5; tr.append(td); tbody.append(tr); }
+  $('pageInfo').textContent = `Page ${page} of ${pages} · ${rows.length} tests`;
+  $('previous').disabled = page <= 1; $('next').disabled = page >= pages;
+  document.querySelectorAll('[data-sort]').forEach(button => button.parentElement.setAttribute('aria-sort', button.dataset.sort === sort ? (direction === 1 ? 'ascending' : 'descending') : 'none'));
+}
+function refreshDashboard() {
+  if (!snapshot) { $('settings').open = true; $('status').textContent = 'Select pipelines and Apply first.'; return; }
+  if (dirty) { $('settings').open = true; $('status').textContent = 'Apply your pending selection before refreshing.'; return; }
+  const old = snapshot.scope;
+  if (authenticatedOrg && authenticatedOrg !== old.organization) { $('settings').open = true; $('status').textContent = 'Apply a selection for the connected organization before refreshing.'; return; }
+  const dates = old.range === 'custom' ? datesFor('custom', old.start, old.end) : datesFor(old.range, '', '');
+  begin('load', {...old, ...dates, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Browser local time'});
+}
+function connect() {
+  let org;
+  try { org = normalizeOrganization($('organization').value); }
+  catch (error) { $('status').textContent = error.message; $('settings').open = true; return; }
+  const supplied = $('pat').value;
+  if (!supplied) { $('status').textContent = 'Enter a PAT to connect.'; $('pat').focus(); return; }
+  const previousOrg = authenticatedOrg || preferences.organization;
+  if (previousOrg && previousOrg !== org) { preferences.selected = []; pipelines = []; markDirty(); }
+  if (cookieOrg && cookieOrg !== org) forgetCookie(cookieOrg);
+  token = supplied; authenticatedOrg = org; $('organization').value = org;
+  preferences.organization = org; savePreferences();
+  if ($('remember').checked) rememberToken(org, token); else { forgetCookie(org); cookieOrg = ''; }
+  authPaused = false;
+  if (failedOperation?.kind === 'load' && failedOperation.scope.organization === org && failedOperation.version === selectionVersion) {
+    begin('load', failedOperation.scope);
+  } else begin('discover');
+}
+function wireEvents() {
+  $('connect').addEventListener('click', connect);
+  $('apply').addEventListener('click', () => {
+    if (!token || !authenticatedOrg) { $('status').textContent = 'Connect before applying a selection.'; return; }
+    try {
+      const scope = makeScope();
+      preferences.selected = scope.pipelines.map(p => p.key);
+      preferences.range = $('range').value; preferences.start = $('start').value; preferences.end = $('end').value; savePreferences();
+      begin('load', scope);
+    } catch (error) { $('status').textContent = error.message; }
+  });
+  $('refresh').addEventListener('click', refreshDashboard);
+  $('retry').addEventListener('click', () => {
+    if (!failedOperation) return;
+    if (failedOperation.kind === 'load' && failedOperation.version !== selectionVersion) {
+      $('settings').open = true; $('status').textContent = 'Selection changed after the failed refresh. Apply the new selection.'; return;
+    }
+    begin(failedOperation.kind, failedOperation.scope);
+  });
+  $('updatePat').addEventListener('click', () => { $('settings').open = true; $('pat').focus(); });
+  $('forget').addEventListener('click', () => {
+    cancelActive(); forgetCookie(cookieOrg || authenticatedOrg || preferences.organization); cookieOrg = ''; token = ''; authenticatedOrg = ''; $('pat').value = ''; $('remember').checked = false;
+    clearError(); if (worker) worker.postMessage({type: 'schedule', at: 0}); $('status').textContent = snapshot ? 'PAT forgotten. Enter PAT to resume live refresh.' : 'PAT forgotten.';
+  });
+  $('clear').addEventListener('click', async () => {
+    if (!confirm('Clear saved settings, the offline snapshot, and any remembered PAT?')) return;
+    cancelActive(); forgetCookie(cookieOrg || authenticatedOrg || preferences.organization); token = ''; authenticatedOrg = ''; cookieOrg = ''; snapshot = null; pipelines = []; dirty = false;
+    preferences = {organization: '', selected: [], range: '7', start: '', end: '', auto: false, tablePipeline: '', tableTest: '', pageSize: '25', sort: 'pipeline', direction: 1};
+    try { localStorage.removeItem(PREF_KEY); } catch (_) { notice('Saved preferences could not be cleared.'); }
+    try {
+      snapshotWrites = snapshotWrites.catch(() => {}).then(() => databaseRequest('readwrite', store => store.delete('snapshot')));
+      await snapshotWrites;
+    } catch (_) { notice('The saved snapshot could not be cleared.'); }
+    $('organization').value = $('pat').value = $('tablePipeline').value = $('tableTest').value = '';
+    $('remember').checked = $('auto').checked = false; $('range').value = '7'; $('pageSize').value = '25'; syncDates();
+    $('scope').textContent = 'No dashboard loaded'; $('lastRefresh').textContent = 'No successful refresh yet'; $('dashboard').hidden = true;
+    $('settings').open = true; $('status').textContent = 'Saved data cleared where browser storage allowed.'; clearError(); renderPicker(); if (worker) worker.postMessage({type: 'schedule', at: 0});
+  });
+  $('organization').addEventListener('input', markDirty);
+  $('pickerSearch').addEventListener('input', renderPicker);
+  for (const id of ['range', 'start', 'end']) $(id).addEventListener('change', () => {
+    if (id === 'range') syncDates();
+    preferences.range = $('range').value; preferences.start = $('start').value; preferences.end = $('end').value; savePreferences(); markDirty();
+  });
+  $('auto').addEventListener('change', () => { preferences.auto = $('auto').checked; savePreferences(); scheduleRefresh(); });
+  for (const [id, key] of [['tablePipeline', 'tablePipeline'], ['tableTest', 'tableTest'], ['pageSize', 'pageSize']]) $(id).addEventListener('input', () => {
+    preferences[key] = $(id).value; page = 1; savePreferences(); renderTable();
+  });
+  document.querySelectorAll('[data-sort]').forEach(button => button.addEventListener('click', () => {
+    const key = button.dataset.sort;
+    preferences.direction = preferences.sort === key ? -preferences.direction : 1; preferences.sort = key; page = 1; savePreferences(); renderTable();
+  }));
+  $('previous').addEventListener('click', () => { page--; renderTable(); });
+  $('next').addEventListener('click', () => { page++; renderTable(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && worker) worker.postMessage({type: 'checkDue'}); });
+}
+async function initialize() {
+  readPreferences();
+  $('organization').value = preferences.organization; $('range').value = preferences.range;
+  $('start').value = preferences.start; $('end').value = preferences.end; syncDates();
+  $('auto').checked = preferences.auto; $('tablePipeline').value = preferences.tablePipeline; $('tableTest').value = preferences.tableTest; $('pageSize').value = preferences.pageSize;
+  $('timezone').textContent = 'Local timezone: ' + (Intl.DateTimeFormat().resolvedOptions().timeZone || 'browser local time');
+  wireEvents();
+  try { makeWorker(); } catch (_) { showError({status: -1, operation: 'Start background worker', endpoint: '', permission: ''}); }
+  snapshot = await readSnapshot();
+  if (snapshot) {
+    const savedKeys = snapshot.scope.pipelines.map(p => p.key).sort();
+    const selectedKeys = [...preferences.selected].sort();
+    dirty = preferences.organization !== snapshot.scope.organization || preferences.range !== snapshot.scope.range ||
+      JSON.stringify(savedKeys) !== JSON.stringify(selectedKeys) ||
+      (preferences.range === 'custom' && (preferences.start !== snapshot.scope.start || preferences.end !== snapshot.scope.end));
+    renderSnapshot(); $('settings').open = false; $('status').textContent = dirty ? 'Saved dashboard. Apply pending selection changes to refresh.' : 'Saved dashboard. Enter PAT to resume live refresh.';
+  }
+  if (preferences.organization) {
+    try {
+      const org = normalizeOrganization(preferences.organization), saved = readCookie(cookieName(org));
+      if (saved) { $('pat').value = saved; $('remember').checked = true; cookieOrg = org; connect(); }
+    } catch (_) { notice('Saved connection settings or cookies could not be read.'); }
+  }
+}
+initialize();
+</script>
+</body>
+</html>
