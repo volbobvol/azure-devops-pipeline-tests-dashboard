@@ -61,7 +61,7 @@
       <button id="forget" type="button">Forget PAT</button>
       <button id="clear" type="button">Clear saved data</button>
     </div>
-    <p class="muted">The PAT is sent only in the authorization header. Remembering it depends on browser cookie support for this file.</p>
+    <p class="muted">The PAT is sent to Azure DevOps in the authorization header. Remembering it stores a browser-readable cookie on this host if cookies are available.</p>
     <div id="selection">
       <label class="field wide">Search available pipelines <input id="pickerSearch" type="search" placeholder="Project, folder or pipeline"></label>
       <div id="pipelinePicker"><span class="muted">Connect to discover projects and pipelines.</span></div>
@@ -418,8 +418,8 @@ function rememberToken(org, pat) {
     document.cookie = name + '=' + encodeURIComponent(pat) + '; Max-Age=2592000; SameSite=Strict; path=/';
     if (readCookie(name) !== pat) throw new Error('Cookie write failed');
     cookieOrg = org;
-    clearNotice('Cookies are unavailable for this file; enter the PAT again after reopening.');
-  } catch (_) { notice('Cookies are unavailable for this file; enter the PAT again after reopening.'); }
+    clearNotice('Cookies are unavailable for this page; enter the PAT again after reopening.');
+  } catch (_) { notice('Cookies are unavailable for this page; enter the PAT again after reopening.'); }
 }
 function makeWorker() {
   if (worker) worker.terminate();
