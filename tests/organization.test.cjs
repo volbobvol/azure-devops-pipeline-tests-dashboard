@@ -95,7 +95,7 @@ for (const [org, version] of [
       if (endpoint === '/project/_apis/build/definitions') return [{id: 1, name: 'Pipeline'}];
       if (endpoint === '/project/_apis/build/builds') return [{
         id: 2, uri: 'vstfs:///Build/Build/2', definition: {id: 1},
-        finishTime: '2025-01-02T12:00:00Z', result: 'succeeded',
+        finishTime: '2025-01-02T12:00:00Z', result: 'succeeded', sourceBranch: 'refs/heads/release/5.6.3',
       }];
       if (endpoint === '/project/_apis/test/runs')
         return url.searchParams.get('$skip') === '0' ? [{id: 3}] : [];
@@ -117,12 +117,14 @@ for (const [org, version] of [
     const pipelines = await context.discover(org);
     assert.equal(pipelines.length, 1);
     const snapshot = await context.load(org, {
-      pipelines, start: '2025-01-01', end: '2025-01-03',
+      pipelines, start: '2025-01-01', end: '2025-01-03', release: 'refs/heads/release/5.6.3',
       fromUtc: '2025-01-01T00:00:00Z', toUtc: '2025-01-04T00:00:00Z',
     });
 
     assert.equal(snapshot.totals.passed, 1);
     assert.equal(snapshot.table[0].name, 'Test');
+    assert.equal(snapshot.releases[0].branch, 'refs/heads/release/5.6.3');
+    assert.equal(snapshot.releases[0].passed, 1);
     assert.equal(calls.length, 7);
     for (const {url, options} of calls) {
       assert.equal(url.origin, 'http://localhost:8081');
@@ -359,6 +361,197 @@ test('uses test run completion time when results omit execution timestamps', asy
   assert.equal(snapshot.testSummary.duration, 7000);
 });
 
+test('filters exact release builds while comparing latest test outcomes within every release', () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(scripts, 'aggregate.js'), 'utf8'), context);
+  const pipeline = {key: 'one', label: 'Pipeline 1', projectId: 'project'};
+  const otherPipeline = {key: 'two', label: 'Pipeline 2', projectId: 'project'};
+  const branch = 'refs/heads/release/5.6.3';
+  const result = (runId, id, name, outcome, completedDate) => ({
+    runId, result: {id, testCaseTitle: name, outcome, durationInMs: 1000, completedDate},
+  });
+  const passed = result(1, 1, 'A', 'Passed', '2025-01-02T10:00:00Z');
+  const builds = [
+    {id: 1, pipeline, sourceBranch: branch, finishTime: '2025-01-01T12:00:00', results: [
+      passed, passed, result(1, 2, 'Old', 'Failed'), result(1, 3, 'Skipped', 'NotExecuted'),
+    ]},
+    {id: 2, pipeline, sourceBranch: branch, finishTime: '2025-01-02T12:00:00', results: [
+      result(2, 1, 'A', 'Failed', '2025-01-02T09:00:00Z'),
+    ]},
+    {id: 3, pipeline, sourceBranch: 'refs/heads/release/5.6.10', finishTime: '2025-01-03T12:00:00', results: [
+      result(3, 1, 'A', 'Failed'), result(3, 2, 'Old', 'Passed'),
+    ]},
+    {id: 4, pipeline, sourceBranch: 'refs/heads/main', finishTime: '2025-01-03T14:00:00', results: [
+      result(4, 1, 'Main only', 'Passed'),
+    ]},
+    {id: 5, pipeline: otherPipeline, sourceBranch: branch, finishTime: '2025-01-02T12:00:00', results: [
+      result(5, 1, 'A', 'Failed'),
+    ]},
+    {id: 6, pipeline, sourceBranch: 'refs/heads/release/empty', finishTime: '2025-01-02T13:00:00', results: []},
+    {id: 7, pipeline, sourceBranch: 'refs/heads/release/', finishTime: '2025-01-02T13:00:00', results: []},
+    {id: 8, pipeline, sourceBranch: 'refs/heads/release/outside', finishTime: '2024-12-31T12:00:00', results: []},
+    {id: 9, pipeline, finishTime: '2025-01-02T13:00:00', results: []},
+  ];
+  const scope = {start: '2025-01-01', end: '2025-01-03', release: branch};
+  const selected = context.aggregate(scope, builds);
+  assert.deepEqual(JSON.parse(JSON.stringify(selected.releases)), [
+    {branch, label: '5.6.3', tests: 4, passed: 1, failed: 2},
+    {branch: 'refs/heads/release/5.6.10', label: '5.6.10', tests: 2, passed: 1, failed: 1},
+    {branch: 'refs/heads/release/empty', label: 'empty', tests: 0, passed: 0, failed: 0},
+  ]);
+  assert.equal(selected.totals.builds, 3);
+  assert.equal(selected.totals.passed, 1);
+  assert.equal(selected.totals.failed, 3);
+  assert.equal(selected.table.length, 4);
+  assert.equal(selected.testSummary.passed, 1);
+  assert.equal(selected.testSummary.failed, 2);
+  assert.equal(selected.testSummary.duration, 4000);
+  assert.equal(selected.latestRun.buildId, 5);
+  assert.equal(selected.daily[2].builds, 0);
+  const a = selected.table.find(row => row.pipeline === pipeline.label && row.name === 'A');
+  assert.equal(a.lastOutcome, 'Passed');
+  assert.equal(a.buildId, 2);
+  assert.equal(a.successRate, 50);
+  const all = context.aggregate({...scope, release: ''}, builds);
+  assert.equal(all.totals.builds, 8);
+  assert.ok(all.table.some(row => row.name === 'Main only'));
+  assert.equal(JSON.stringify(all.releases), JSON.stringify(selected.releases));
+  const missing = context.aggregate({...scope, release: 'refs/heads/release/missing'}, builds);
+  assert.equal(missing.totals.builds, 0);
+  assert.equal(missing.table.length, 0);
+  assert.equal(missing.latestRun, null);
+  assert.equal(missing.scope.release, 'refs/heads/release/missing');
+  assert.equal(JSON.stringify(missing.releases), JSON.stringify(selected.releases));
+});
+
+test('populates repository releases from latest builds without date limits and deduplicates repositories', async () => {
+  const calls = [], messages = [];
+  const context = vm.createContext({URL, setTimeout, clearTimeout, self: {}, postMessage: message => messages.push(message),
+    async fetch(address) {
+      const url = new URL(address); calls.push(url);
+      const token = url.searchParams.get('continuationToken');
+      const items = url.pathname.endsWith('/build/builds')
+        ? url.searchParams.get('definitions') === '3' ? [] : [{repository: {id: 'repo-1', type: 'TfsGit'}}]
+        : token ? [{name: 'refs/heads/release/5.6.10'}, {name: 'refs/heads/release/5.6.3'}]
+          : [{name: 'refs/heads/release/5.6.3'}, {name: 'refs/heads/main'}, {name: 'refs/heads/release/'}];
+      return {ok: true, headers: {get: () => !url.pathname.endsWith('/build/builds') && !token ? 'next' : null},
+        json: async () => ({value: items})};
+    },
+  });
+  loadWorker(context);
+  const pipelines = [1, 2, 3].map(id => ({key: String(id), definitionId: id, projectId: 'project', label: 'Pipeline ' + id}));
+  await context.self.onmessage({data: {type: 'releases', id: 8, org: 'https://example.com', scope: {pipelines}}});
+  const response = messages.find(message => message.type === 'releases');
+  assert.equal(response.id, 8);
+  assert.deepEqual(Array.from(response.branches), ['refs/heads/release/5.6.3', 'refs/heads/release/5.6.10']);
+  assert.deepEqual(Array.from(response.missing), ['Pipeline 3']);
+  const builds = calls.filter(url => url.pathname.endsWith('/build/builds'));
+  assert.equal(builds.length, 3);
+  for (const url of builds) {
+    assert.equal(url.searchParams.get('$top'), '1');
+    assert.equal(url.searchParams.get('queryOrder'), 'finishTimeDescending');
+    assert.equal(url.searchParams.get('statusFilter'), 'completed');
+    assert.equal(url.searchParams.has('minTime'), false);
+    assert.equal(url.searchParams.has('maxTime'), false);
+  }
+  const refs = calls.filter(url => url.pathname.endsWith('/refs'));
+  assert.equal(refs.length, 2);
+  assert.equal(refs[0].pathname, '/api/project/_apis/git/repositories/repo-1/refs');
+  assert.equal(refs[0].searchParams.get('filter'), 'heads/release/');
+  assert.equal(refs[1].searchParams.get('continuationToken'), 'next');
+});
+
+test('reports repository discovery and permission failures explicitly', async () => {
+  const context = vm.createContext({URL, setTimeout, clearTimeout, self: {}, postMessage() {}});
+  loadWorker(context);
+  const scope = {pipelines: [{projectId: 'project', definitionId: 1, label: 'Pipeline'}]};
+  context.request = async () => ({items: [{repository: {id: 'external', type: 'GitHub'}}]});
+  await assert.rejects(context.populateReleases('https://example.com', scope),
+    error => error.detail.includes('Azure Repos Git'));
+  context.request = async () => ({items: [{repository: {id: 'repo', type: 'TfsGit'}}]});
+  context.continuation = async () => { throw context.failure(403, 'Read release branches', '/refs', 'Code: Read'); };
+  await assert.rejects(context.populateReleases('https://example.com', scope),
+    error => error.status === 403 && error.permission === 'Code: Read');
+});
+
+test('stores discovered releases for the selected pipelines without replacing the dashboard', async () => {
+  const nodes = new Map(), saved = [];
+  const context = vm.createContext({document: {getElementById: id => {
+    if (!nodes.has(id)) nodes.set(id, {});
+    return nodes.get(id);
+  }}, saved});
+  vm.runInContext(state + `
+    preferences.organization = 'https://example.com';
+    preferences.selected = ['two', 'one'];
+    snapshot = {unchanged: true};
+    dirty = true;
+    active = {kind: 'releases', id: 8, scope: {organization: preferences.organization,
+      pipelines: [{key: 'two'}, {key: 'one'}]}};
+    savePreferences = () => saved.push(JSON.stringify(preferences));
+    scheduleRefresh = () => {};
+    function renderReleasePicker() {}
+  `, context);
+  const message = {type: 'releases', id: 7, branches: ['refs/heads/release/5.6.3'], missing: []};
+  await context.handleWorkerMessage({data: message});
+  assert.equal(saved.length, 0);
+  await context.handleWorkerMessage({data: {...message, id: 8}});
+  const preferences = JSON.parse(saved[0]);
+  assert.deepEqual(preferences.releaseCatalog, {organization: 'https://example.com',
+    pipelineKeys: ['one', 'two'], branches: ['refs/heads/release/5.6.3']});
+  assert.equal(vm.runInContext('snapshot.unchanged && dirty && active === null', context), true);
+  assert.equal(nodes.get('populateReleases').disabled, false);
+  assert.match(nodes.get('status').textContent, /Found 1 release branch/);
+});
+
+test('renders release selection, comparison series, empty data, and legacy snapshot guidance', () => {
+  function node(tag) {
+    return {tag, children: [], style: {}, append(...children) { this.children.push(...children); },
+      replaceChildren() { this.children = []; }, setAttribute(name, value) { this[name] = value; }};
+  }
+  const nodes = new Map();
+  const ui = vm.createContext({
+    document: {createElement: node, createElementNS: (_namespace, tag) => node(tag)},
+    $: id => {
+      if (!nodes.has(id)) nodes.set(id, node('div'));
+      return nodes.get(id);
+    },
+    preferences: {organization: 'https://example.com', selected: [], release: 'refs/heads/release/missing'},
+    snapshot: {scope: {organization: 'https://example.com', pipelines: []}, releases: [
+      {branch: 'refs/heads/release/5.6.3', label: '5.6.3', tests: 3, passed: 2, failed: 1},
+    ]},
+  });
+  vm.runInContext(fs.readFileSync(path.join(scripts, 'render.js'), 'utf8'), ui);
+  ui.renderReleasePicker(); ui.renderReleaseChart();
+  assert.deepEqual(nodes.get('release').children.map(option => option.value),
+    ['', 'refs/heads/release/5.6.3', 'refs/heads/release/missing']);
+  assert.equal(nodes.get('release').value, 'refs/heads/release/missing');
+  assert.match(nodes.get('release').children[2].textContent, /not in loaded data/);
+  ui.preferences.releaseCatalog = {organization: 'https://example.com', pipelineKeys: [],
+    branches: ['refs/heads/release/5.6.3', 'refs/heads/release/unbuilt']};
+  ui.renderReleasePicker();
+  assert.deepEqual(nodes.get('release').children.map(option => option.value),
+    ['', 'refs/heads/release/5.6.3', 'refs/heads/release/unbuilt', 'refs/heads/release/missing']);
+  assert.deepEqual(nodes.get('releaseRows').children[0].children.map(td => td.textContent), ['5.6.3', '3', '2', '1']);
+  const svg = nodes.get('releaseChart');
+  assert.equal(svg.style.display, '');
+  assert.deepEqual(svg.children.filter(child => child.tag === 'polyline').map(line => line.stroke),
+    ['#737b85', '#087c50', '#b3261e']);
+  assert.deepEqual(svg.children.filter(child => child.tag === 'circle').map(circle => circle.children[0].textContent),
+    ['5.6.3 · tests: 3', '5.6.3 · passed: 2', '5.6.3 · failed: 1']);
+  assert.equal(nodes.get('releaseNote').textContent, '');
+  ui.snapshot.releases = [];
+  ui.renderReleaseChart();
+  assert.equal(svg.style.display, 'none');
+  assert.match(nodes.get('releaseNote').textContent, /No release branch builds/);
+  assert.equal(nodes.get('releaseRows').children.length, 0);
+  delete ui.snapshot.releases;
+  ui.renderReleaseChart();
+  assert.match(nodes.get('releaseNote').textContent, /Refresh to load release statistics/);
+  ui.preferences.organization = 'https://another.example.com'; ui.preferences.release = '';
+  ui.renderReleasePicker();
+  assert.equal(nodes.get('release').children.length, 1);
+});
+
 test('renders latest-test summary and identifies missing or unavailable durations', () => {
   function node() {
     return {children: [], append(...children) { this.children.push(...children); }, replaceChildren() { this.children = []; }};
@@ -375,7 +568,7 @@ test('renders latest-test summary and identifies missing or unavailable duration
       testSummary: {passed: 1, failed: 1, duration: 3602000, missingDuration: 1, tests: 3}},
   });
   vm.runInContext(fs.readFileSync(path.join(scripts, 'render.js'), 'utf8') +
-    '\nrenderLatestRun = () => {}; renderChart = () => {}; renderTable = () => {};', ui);
+    '\nrenderReleasePicker = () => {}; renderLatestRun = () => {}; renderChart = () => {}; renderReleaseChart = () => {}; renderTable = () => {};', ui);
   ui.renderSnapshot();
   const metrics = nodes.get('metrics').children;
   assert.deepEqual(metrics.map(metric => metric.children[0].textContent), ['2', '1', '1', '1h 0m 2.0s']);

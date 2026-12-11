@@ -27,6 +27,8 @@
       <label class="field wide">Search available pipelines <input id="pickerSearch" type="search" placeholder="Project, folder or pipeline"></label>
       <div id="pipelinePicker"><span class="muted">Discovering projects and pipelines...</span></div>
       <div class="controls">
+        <label class="field">Release <select id="release"><option value="">All branches</option></select></label>
+        <button id="populateReleases" type="button">Populate releases</button>
         <label class="field">Date range <select id="range"><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="custom">Custom date range</option></select></label>
         <label class="field">Start <input id="start" type="date"></label>
         <label class="field">End <input id="end" type="date"></label>
@@ -34,19 +36,28 @@
         <button id="apply" class="primary" type="button">Apply</button>
       </div>
       <p class="muted">Dates include both endpoints. Changes take effect when you select Apply.</p>
+      <p class="muted">Populate releases reads release/* branches from the repositories used by each selected pipeline's latest completed build, regardless of dates. Requires Code: Read permission. All branches includes non-release builds.</p>
     </div>
   </details>
 
   <div id="dashboard" hidden>
-    <section class="panel"><h2>Summary</h2><div id="metrics" class="metrics"></div><div id="summaryNote" class="muted"></div><div id="latestRun"></div></section>
-    <section class="panel">
-      <h2>Executions by build finish date</h2>
+    <details class="panel" open><summary><h2>Summary</h2></summary><div id="metrics" class="metrics"></div><div id="summaryNote" class="muted"></div><div id="latestRun"></div></details>
+    <details class="panel" open>
+      <summary><h2>Executions by build finish date</h2></summary>
       <div class="legend"><span class="pass-key">━━ Passed</span><span class="fail-key">┄┄ Failed</span><span class="muted">Each result counts once, including attempts.</span></div>
       <div class="chart-wrap"><svg id="chart" role="img" aria-label="Passed and failed test executions by local build finish date"></svg></div>
       <details class="daily"><summary>Daily values and build coverage</summary><div class="table-wrap"><table><thead><tr><th>Date</th><th>Pipeline runs</th><th>Passed</th><th>Failed</th><th>Other</th><th>Coverage</th></tr></thead><tbody id="dailyRows"></tbody></table></div></details>
-    </section>
-    <section class="panel">
-      <h2>Tests</h2>
+    </details>
+    <details class="panel" open>
+      <summary><h2>Statistics per release</h2></summary>
+      <p class="muted">All releases in the selected pipelines and period, regardless of the release filter. Unique tests are counted per pipeline; passed and failed use each test's latest execution within that release. Other outcomes count only toward unique tests.</p>
+      <div class="legend"><span class="unique-key">━━ Total Tests</span><span class="pass-key">━━ Latest passed</span><span class="fail-key">┄┄ Latest failed</span></div>
+      <p id="releaseNote" class="muted"></p>
+      <div class="chart-wrap"><svg id="releaseChart" role="img" aria-label="Total tests and latest passed and failed tests per release"></svg></div>
+      <details class="daily"><summary>Release values</summary><div class="table-wrap"><table><thead><tr><th>Release</th><th>Total Tests</th><th>Latest passed</th><th>Latest failed</th></tr></thead><tbody id="releaseRows"></tbody></table></div></details>
+    </details>
+    <details class="panel" open>
+      <summary><h2>Tests</h2></summary>
       <p class="muted">Distinct tests per pipeline across the selected period. Average duration includes results with a duration; success rate is passed / (passed + failed), excluding other outcomes. Last Run shows each test's latest execution.</p>
       <div id="testTableNote" class="muted" hidden></div>
       <div class="controls">
@@ -58,7 +69,7 @@
         <th scope="col" aria-label="Row number">#</th><th><button data-sort="pipeline">Pipeline</button></th><th><button data-sort="name">Test name</button></th><th><button data-sort="avgDuration">Avg duration</button></th><th><button data-sort="successRate">Success rate</button></th><th><button data-sort="lastOutcome">Last Run</button></th><th><button data-sort="buildNumber">Latest build</button></th>
       </tr></thead><tbody id="testRows"></tbody></table></div>
       <div class="pagination-bar"><button id="previous" type="button">Previous</button><span id="pageInfo"></span><button id="next" type="button">Next</button></div>
-    </section>
+    </details>
   </div>
 </main>
 

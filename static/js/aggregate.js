@@ -27,6 +27,20 @@ function isLaterExecution(execution, previous) {
       (Number(execution.runId) === Number(previous.runId) && Number(execution.id) > Number(previous.id))));
 }
 function aggregate(scope, builds) {
+  const groups = new Map();
+  for (const build of builds) {
+    const branch = build.sourceBranch, day = localDay(build.finishTime);
+    if (day < scope.start || day > scope.end || typeof branch !== 'string' || !/^refs\/heads\/release\/.+$/.test(branch)) continue;
+    if (!groups.has(branch)) groups.set(branch, []);
+    groups.get(branch).push(build);
+  }
+  const releases = [...groups].sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true})).map(([branch, items]) => {
+    const summary = aggregateBuilds(scope, items).testSummary;
+    return {branch, label: branch.slice('refs/heads/release/'.length), tests: summary.tests, passed: summary.passed, failed: summary.failed};
+  });
+  return {...aggregateBuilds(scope, scope.release ? builds.filter(build => build.sourceBranch === scope.release) : builds), releases};
+}
+function aggregateBuilds(scope, builds) {
   const days = {};
   for (let d = new Date(scope.start + 'T12:00:00'); localDay(d) <= scope.end; d.setDate(d.getDate() + 1)) {
     days[localDay(d)] = {date: localDay(d), builds: 0, noTests: 0, passed: 0, failed: 0, other: 0};

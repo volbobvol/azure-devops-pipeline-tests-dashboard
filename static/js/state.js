@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const PREF_KEY = 'pipeline-dashboard-preferences-v1';
 const DB_NAME = 'pipeline-test-dashboard-v1';
-let preferences = {organization: '', selected: [], range: '7', start: '', end: '', auto: false, tablePipeline: '', tableTest: '', pageSize: '25', sort: 'pipeline', direction: 1};
+let preferences = {organization: '', selected: [], range: '7', start: '', end: '', release: '', auto: false, tablePipeline: '', tableTest: '', pageSize: '25', sort: 'pipeline', direction: 1};
 let snapshot = null, pipelines = [], authenticatedOrg = '', worker, active = null, requestId = 0;
 let failedOperation = null, authPaused = false, dirty = false, selectionVersion = 0, page = 1, storageMessages = new Set();
 let snapshotWrites = Promise.resolve();
@@ -89,7 +89,7 @@ function makeWorker() {
   };
 }
 function setBusy(busy) {
-  $('apply').disabled = busy; $('refresh').disabled = busy;
+  $('apply').disabled = busy; $('refresh').disabled = busy; $('populateReleases').disabled = busy;
 }
 function cancelActive() {
   if (!active) return;
@@ -128,12 +128,13 @@ function makeScope() {
   const dates = datesFor($('range').value, $('start').value, $('end').value);
   const chosen = selectedPipelines();
   if (!chosen.length) throw new Error('Select at least one pipeline.');
-  return {...dates, organization: authenticatedOrg, pipelines: chosen, range: $('range').value, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Browser local time'};
+  return {...dates, organization: authenticatedOrg, pipelines: chosen, range: $('range').value, release: $('release').value,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Browser local time'};
 }
 function begin(kind, scope) {
   if (active) return;
   if (!authenticatedOrg) { $('settings').open = true; $('status').textContent = 'Connect to the local server before refreshing.'; return; }
-  if (kind === 'load' && scope.organization !== authenticatedOrg) {
+  if ((kind === 'load' || kind === 'releases') && scope.organization !== authenticatedOrg) {
     $('settings').open = true; $('status').textContent = 'Apply a selection for the connected organization before refreshing.'; return;
   }
   active = {kind, scope, id: ++requestId, version: selectionVersion};
@@ -143,7 +144,8 @@ function begin(kind, scope) {
   }
   setBusy(true);
   setRefreshSchedule(0);
-  $('status').textContent = kind === 'discover' ? 'Discovering projects and pipelines...' : 'Reading completed pipeline runs...';
+  $('status').textContent = kind === 'discover' ? 'Discovering projects and pipelines...' :
+    kind === 'releases' ? 'Finding repositories and release branches...' : 'Reading completed pipeline runs...';
   worker.postMessage({type: kind, id: active.id, org: authenticatedOrg, scope});
 }
 function updateRefreshCountdown() {
@@ -203,6 +205,15 @@ async function handleWorkerMessage(event) {
     renderPicker();
     $('status').textContent = 'Connected. Select pipelines and dates, then Apply.';
     if (failedOperation?.kind === 'discover') clearError();
+    scheduleRefresh(); return;
+  }
+  if (msg.type === 'releases') {
+    preferences.releaseCatalog = {organization: active.scope.organization,
+      pipelineKeys: active.scope.pipelines.map(p => p.key).sort(), branches: msg.branches};
+    active = null; setBusy(false); savePreferences(); renderReleasePicker();
+    if (failedOperation?.kind === 'releases') clearError();
+    $('status').textContent = `Found ${msg.branches.length} release branch(es). Select a release and Apply.` +
+      (msg.missing.length ? ' No completed builds found for: ' + msg.missing.join(', ') + '.' : '');
     scheduleRefresh(); return;
   }
   if (msg.type === 'loaded') {

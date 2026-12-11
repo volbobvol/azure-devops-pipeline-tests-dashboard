@@ -2,19 +2,22 @@
 """Serve the dashboard and proxy read-only requests to one Azure DevOps organization."""
 
 import base64
+import hashlib
 import json
 import re
 import socket
 import sys
+import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 PORT = 8081
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+CACHE_DIR = Path(__file__).with_name("cache")
 STATIC_FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
@@ -28,7 +31,8 @@ STATIC_FILES = {
 }
 API_PATH = re.compile(
     r"/api(?:/_apis/projects|/[A-Za-z0-9-]+/_apis/"
-    r"(?:build/(?:definitions|builds)|test/runs(?:/[0-9]+/results)?))"
+    r"(?:build/(?:definitions|builds)|test/runs(?:/[0-9]+/results)?|"
+    r"git/repositories/[A-Za-z0-9-]+/refs))"
 )
 
 
@@ -96,6 +100,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def cache_filename(target):
+    readable = re.sub(r"[^A-Za-z0-9]", "-", target)[:90].rstrip("-")
+    return readable + "-" + hashlib.sha256(target.encode("utf-8")).hexdigest() + ".json"
+
+
 class DashboardServer(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
 
@@ -104,7 +113,51 @@ class DashboardServer(ThreadingHTTPServer):
         self.pat = pat
         self.encoded_pat = base64.b64encode((":" + pat).encode("ascii")).decode("ascii")
         self.opener = build_opener(NoRedirect())
+        self.cache_dir = CACHE_DIR
         super().__init__(address, DashboardHandler)
+
+    def read_cache(self, target):
+        path = self.cache_dir / cache_filename(target)
+        try:
+            with path.open(encoding="utf-8") as file:
+                cached = json.load(file)
+            if (not isinstance(cached, dict) or cached.get("url") != target or
+                    not isinstance(cached.get("body"), dict) or
+                    not isinstance(cached["body"].get("value"), list) or
+                    not isinstance(cached.get("headers"), dict) or
+                    any(key != "x-ms-continuationtoken" or not isinstance(value, str) or
+                        any(ord(char) < 32 or ord(char) > 126 for char in value)
+                        for key, value in cached["headers"].items())):
+                raise ValueError("Invalid cache entry")
+            return json.dumps(cached["body"]).encode("utf-8"), cached["headers"]
+        except FileNotFoundError:
+            return None
+        except (OSError, UnicodeError, ValueError) as error:
+            print(f"Could not read API cache ({type(error).__name__}); fetching from Azure DevOps.", file=sys.stderr)
+            return None
+
+    def write_cache(self, target, body, headers):
+        temporary = None
+        try:
+            data = json.loads(body)
+            if not isinstance(data, dict) or not isinstance(data.get("value"), list):
+                raise ValueError("Invalid API response")
+            self.cache_dir.mkdir(exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.cache_dir,
+                                             suffix=".tmp", delete=False) as file:
+                temporary = Path(file.name)
+                json.dump({"url": target, "body": data, "headers": {
+                    key: value for key, value in headers.items() if key == "x-ms-continuationtoken"
+                }}, file)
+            temporary.replace(self.cache_dir / cache_filename(target))
+        except (OSError, UnicodeError, ValueError) as error:
+            print(f"Could not save API cache ({type(error).__name__}); response was not cached.", file=sys.stderr)
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError as error:
+                    print(f"Could not remove temporary API cache file ({type(error).__name__}).", file=sys.stderr)
 
     def server_bind(self):
         if sys.platform == "win32":
@@ -117,6 +170,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
+
+    def log_api_request(self, source, target):
+        target = target.replace(self.server.encoded_pat, "[redacted]").replace(self.server.pat, "[redacted]")
+        print(f"[{self.log_date_time_string()}] {source} GET {json.dumps(target)}", file=sys.stderr, flush=True)
 
     def handle(self):
         try:
@@ -138,6 +195,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def send_problem(self, status, message):
         self.send_body(status, json.dumps({"message": message}).encode("utf-8"))
+
+    def send_api_response(self, status, body, content_type, headers, cache_target=None):
+        body = body.replace(self.server.encoded_pat.encode("ascii"), b"[redacted]")
+        body = body.replace(json.dumps(self.server.pat)[1:-1].encode("ascii"), b"[redacted]")
+        body = body.replace(self.server.pat.encode("ascii"), b"[redacted]")
+        headers = {key: value.replace(self.server.encoded_pat, "[redacted]").replace(self.server.pat, "[redacted]")
+                   for key, value in headers.items()}
+        if cache_target and status == 200:
+            self.server.write_cache(cache_target, body, headers)
+        self.send_body(status, body, content_type, headers)
 
     def do_GET(self):
         host = f"localhost:{self.server.server_port}"
@@ -177,11 +244,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         target = self.server.organization + url.path[len("/api"):]
         if url.query:
             target += "?" + url.query
+        cacheable = bool(re.fullmatch(r"/api/[A-Za-z0-9-]+/_apis/test/runs/[0-9]+/results", url.path) or
+                         (url.path.endswith("/_apis/test/runs") and parse_qs(url.query).get("buildUri")))
+        if cacheable:
+            cached = self.server.read_cache(target)
+            if cached is not None:
+                body, headers = cached
+                self.send_api_response(200, body, "application/json; charset=utf-8", headers)
+                return
         request = Request(target, headers={
             "Authorization": "Basic " + self.server.encoded_pat,
             "Accept": "application/json",
             "Accept-Encoding": "identity",
         })
+        self.log_api_request("Azure DevOps", target)
         try:
             response = self.server.opener.open(request, timeout=30)
         except HTTPError as error:
@@ -204,15 +280,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                 self.send_problem(502, "Azure DevOps returned an unsupported compressed response.")
                 return
-            body = body.replace(self.server.encoded_pat.encode("ascii"), b"[redacted]")
-            body = body.replace(json.dumps(self.server.pat)[1:-1].encode("ascii"), b"[redacted]")
-            body = body.replace(self.server.pat.encode("ascii"), b"[redacted]")
             headers = {}
             for name in ("x-ms-continuationtoken", "retry-after"):
                 value = response.headers.get(name)
                 if value:
-                    headers[name] = value.replace(self.server.encoded_pat, "[redacted]").replace(self.server.pat, "[redacted]")
-            self.send_body(response.status, body, response.headers.get("Content-Type", "application/json"), headers)
+                    headers[name] = value
+            self.send_api_response(response.status, body, response.headers.get("Content-Type", "application/json"),
+                                   headers, target if cacheable else None)
 
 
 def main():

@@ -12,7 +12,7 @@ function renderPicker() {
     box.type = 'checkbox'; box.checked = preferences.selected.includes(p.key);
     box.addEventListener('change', () => {
       const set = new Set(preferences.selected); box.checked ? set.add(p.key) : set.delete(p.key);
-      preferences.selected = [...set]; savePreferences(); markDirty();
+      preferences.selected = [...set]; savePreferences(); markDirty(); renderReleasePicker();
     });
     label.append(box, document.createTextNode(' ' + (p.path !== '\\' ? p.path + '\\' : '') + p.name));
     groups.get(p.projectId).append(label);
@@ -21,6 +21,24 @@ function renderPicker() {
 }
 function el(tag, text, className) {
   const node = document.createElement(tag); node.textContent = text; if (className) node.className = className; return node;
+}
+function renderReleasePicker() {
+  const select = $('release'); select.replaceChildren();
+  const all = el('option', 'All branches'); all.value = ''; select.append(all);
+  const keys = JSON.stringify([...preferences.selected].sort()), catalog = preferences.releaseCatalog;
+  const loaded = snapshot?.scope.organization === preferences.organization &&
+    JSON.stringify(snapshot.scope.pipelines.map(p => p.key).sort()) === keys ? snapshot.releases || [] : [];
+  const branches = catalog?.organization === preferences.organization && JSON.stringify(catalog.pipelineKeys) === keys ? catalog.branches : [];
+  const releases = [...new Map([...loaded, ...branches.map(branch => ({branch, label: branch.slice('refs/heads/release/'.length)}))]
+    .map(release => [release.branch, release])).values()].sort((a, b) => a.branch.localeCompare(b.branch, undefined, {numeric: true}));
+  for (const release of releases) {
+    const option = el('option', release.label); option.value = release.branch; select.append(option);
+  }
+  if (preferences.release && !releases.some(release => release.branch === preferences.release)) {
+    const option = el('option', preferences.release + ' (not in loaded data)');
+    option.value = preferences.release; select.append(option);
+  }
+  select.value = preferences.release;
 }
 function buildTestsLink(projectId, buildId, label) {
   const link = el('a', label);
@@ -50,7 +68,8 @@ function renderSnapshot() {
   if (!snapshot) { $('dashboard').hidden = true; return; }
   $('dashboard').hidden = false;
   const scope = snapshot.scope;
-  $('scope').textContent = scope.organization + ' | ' + scope.start + ' to ' + scope.end + ' (' + scope.timezone + ') | ' + scope.pipelines.map(p => p.label).join(', ');
+  $('scope').textContent = scope.organization + ' | ' + scope.start + ' to ' + scope.end + ' (' + scope.timezone + ') | ' +
+    (scope.release || 'All branches') + ' | ' + scope.pipelines.map(p => p.label).join(', ');
   $('lastRefresh').textContent = 'Last successful refresh: ' + new Date(snapshot.refreshedAt).toLocaleString();
   const metrics = $('metrics'); metrics.replaceChildren();
   const summary = snapshot.testSummary;
@@ -67,7 +86,7 @@ function renderSnapshot() {
     ? 'Based on the latest execution of each test per pipeline in the selected period.' +
       (summary.missingDuration ? ` Duration is unavailable for ${summary.missingDuration} test(s); the total includes only available durations.` : '')
     : 'Refresh to load the latest-test summary for this saved snapshot.';
-  renderLatestRun(); renderChart(); renderTable();
+  renderReleasePicker(); renderLatestRun(); renderChart(); renderReleaseChart(); renderTable();
 }
 function svgNode(tag, attrs, text) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -75,24 +94,46 @@ function svgNode(tag, attrs, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
-function renderChart() {
-  const svg = $('chart'); svg.replaceChildren();
-  const days = snapshot.daily, width = Math.max(700, days.length * 38 + 80), height = 260;
-  const left = 54, right = width - 18, top = 18, bottom = 205;
+function renderLineChart(svg, values, series, labelKey, spacing = 38) {
+  svg.replaceChildren();
+  const width = Math.max(700, values.length * spacing + 80), height = 260;
+  const left = Math.max(54, spacing / 2), right = width - Math.max(18, spacing / 2), top = 18, bottom = 205;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`); svg.style.minWidth = width + 'px';
-  const max = days.reduce((highest, day) => Math.max(highest, day.passed, day.failed), 1);
+  const max = values.reduce((highest, value) => Math.max(highest, ...series.map(([key]) => value[key])), 1);
   const step = Math.max(1, Math.ceil(max / 5)), ceiling = Math.ceil(max / step) * step;
-  const x = i => days.length === 1 ? (left + right) / 2 : left + i * (right - left) / (days.length - 1);
+  const x = i => values.length === 1 ? (left + right) / 2 : left + i * (right - left) / (values.length - 1);
   const y = n => bottom - n / ceiling * (bottom - top);
   for (let tick = 0; tick <= ceiling; tick += step) {
     svg.append(svgNode('line', {x1: left, y1: y(tick), x2: right, y2: y(tick), stroke: '#d8e1eb'}), svgNode('text', {x: left - 8, y: y(tick) + 4, 'text-anchor': 'end', fill: '#42566c', 'font-size': 12}, String(tick)));
   }
-  for (const [key, color, dash] of [['passed', '#087c50', ''], ['failed', '#b3261e', '6 4']]) {
-    svg.append(svgNode('polyline', {points: days.map((d, i) => `${x(i)},${y(d[key])}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 3, 'stroke-dasharray': dash}));
-    days.forEach((d, i) => svg.append(svgNode('circle', {cx: x(i), cy: y(d[key]), r: 3, fill: color})));
+  for (const [key, color, dash] of series) {
+    svg.append(svgNode('polyline', {points: values.map((d, i) => `${x(i)},${y(d[key])}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 3, 'stroke-dasharray': dash}));
+    values.forEach((d, i) => {
+      const circle = svgNode('circle', {cx: x(i), cy: y(d[key]), r: 3, fill: color});
+      circle.append(svgNode('title', {}, `${d[labelKey]} · ${key}: ${d[key]}`)); svg.append(circle);
+    });
   }
-  const stride = Math.max(1, Math.ceil(days.length / 12));
-  days.forEach((day, i) => { if (i % stride === 0 || i === days.length - 1) svg.append(svgNode('text', {x: x(i), y: 225, 'text-anchor': 'middle', fill: '#42566c', 'font-size': 11}, day.date)); });
+  const stride = labelKey === 'date' ? Math.max(1, Math.ceil(values.length / 12)) : 1;
+  values.forEach((value, i) => { if (i % stride === 0 || i === values.length - 1) svg.append(svgNode('text', {x: x(i), y: 225, 'text-anchor': 'middle', fill: '#42566c', 'font-size': 11}, value[labelKey])); });
+}
+function renderReleaseChart() {
+  const releases = snapshot.releases, svg = $('releaseChart');
+  svg.replaceChildren(); $('releaseRows').replaceChildren();
+  $('releaseNote').textContent = !releases ? 'Refresh to load release statistics for this saved snapshot.' :
+    !releases.length ? 'No release branch builds in the selected pipelines and period.' : '';
+  svg.style.display = releases?.length ? '' : 'none';
+  if (!releases?.length) return;
+  const spacing = releases.reduce((width, release) => Math.max(width, release.label.length * 7 + 24), 100);
+  renderLineChart(svg, releases, [['tests', '#737b85', ''], ['passed', '#087c50', ''], ['failed', '#b3261e', '6 4']], 'label', spacing);
+  for (const release of releases) {
+    const tr = document.createElement('tr');
+    for (const value of [release.label, release.tests, release.passed, release.failed]) tr.append(el('td', String(value)));
+    $('releaseRows').append(tr);
+  }
+}
+function renderChart() {
+  const days = snapshot.daily;
+  renderLineChart($('chart'), days, [['passed', '#087c50', ''], ['failed', '#b3261e', '6 4']], 'date');
   const tbody = $('dailyRows'); tbody.replaceChildren();
   for (const day of days) {
     const coverage = !day.builds ? 'No pipeline runs' : day.noTests === day.builds ? 'Builds ran but published no tests' : day.failed === 0 ? 'Tests ran with zero failures' : 'Tests published';

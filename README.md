@@ -31,6 +31,8 @@ The last saved snapshot can be viewed when the local server is running even if A
 
 The page is in `index.html`; local styles and JavaScript are in `static/css/` and `static/js/`. The proxy serves only the explicitly listed dashboard assets and API endpoints.
 
+Click any dashboard panel heading to collapse or expand it. Panels start expanded and can also be toggled with Enter or Space when the heading is focused. Collapsing a panel does not change its data or filters.
+
 Create a read-only PAT with **Project and Team: Read**, **Build: Read**, and **Test Management: Read**, and ensure your account can access the selected projects, builds and test results. Enter only a trusted HTTPS server URL: the PAT is forwarded to that host.
 
 Custom server URLs use REST API version 5.0 (Azure DevOps Server 2019 or later); Azure DevOps Services uses 7.1. The server must support PAT authentication. The local proxy avoids browser CORS restrictions but does not bypass network access or Azure DevOps permissions.
@@ -39,7 +41,27 @@ The summary counts passed and failed unique tests per pipeline using each test's
 
 Row numbers follow the current filtered and sorted list across pages. **Last Run** shows each test's latest execution outcome, which may come from an earlier build than the linked latest build. Passed and failed outcomes use green and red text; other outcomes remain visible without those colors. Older snapshots need a refresh to show this column. Hover over a test name to see its full text when it is truncated. On narrow screens, scroll the table horizontally to reach all columns.
 
-Refresh retrieves the entire selected period again, including late-published results. Hourly refresh works while the page is open and connected; its countdown shows the time until the next refresh, or waiting when no refresh is scheduled. After sleep it performs one overdue refresh. Preset dates move with the local calendar. Preferences and the last snapshot are saved in browser storage; the PAT is not stored there.
+Refresh retrieves the selected period, reusing cached test-run lists and results as described below. Hourly refresh works while the page is open and connected; its countdown shows the time until the next refresh, or waiting when no refresh is scheduled. After sleep it performs one overdue refresh. Preset dates move with the local calendar. Preferences and the last snapshot are saved in browser storage; the PAT is not stored there.
+
+## Local API cache
+
+The server saves successful test-run lists scoped to a build (`test/runs?buildUri=...`) and individual test-run result pages (`test/runs/{id}/results`) in `cache/` beside `server.py`. The dashboard requests these only for completed builds. Each unique full upstream URL, including organization, query parameters, pagination and API version, gets one `.json` file. Filenames replace special characters with dashes, truncate the readable prefix for Windows path limits, and append a SHA-256 URL hash to avoid collisions. Files contain the URL, JSON response and continuation-token metadata; the PAT and authorization headers are not saved.
+
+Subsequent matching requests read these files instead of contacting Azure DevOps, including after server restarts. Projects, pipelines, build lists and repository branches are always fetched live. Errors and malformed responses are not cached. Cache files are written atomically; unreadable or corrupt entries are reported in the server terminal and fetched again. Cache write failures are also reported without discarding a usable API response.
+
+The server terminal logs a timestamped `Azure DevOps GET "URL"` line before every live API request, including requests that fail. Cache hits and local asset requests do not produce request log lines. Credentials are redacted; request headers and response bodies are not logged.
+
+There is no automatic expiration. Late-published runs/results and corrections will not appear until you delete the affected JSON files (or the cache contents) and refresh. **Clear saved data** clears browser storage, not this server-side cache. Cached test data may be sensitive: restrict local access and do not share it. The folder is ignored by Git and cannot be downloaded through the local proxy.
+
+## Releases
+
+In **Dashboard selection**, select pipelines and click **Populate releases**. The dashboard reads each selected pipeline's latest completed build to identify its Azure Repos Git repository, then lists all branches matching `refs/heads/release/*` from those repositories, independently of the date range. Shared repositories are queried once and branch names are deduplicated. This requires **Code: Read** in addition to the PAT permissions above. Pipelines without completed builds are reported; unsupported repository types and API errors are shown explicitly. Repository discovery uses the build's primary repository, not additional checkout repositories.
+
+Select a release and **Apply** to filter the summary, execution chart, and Tests table to builds from that exact branch. **All branches** preserves the unfiltered view, including non-release builds. The dropdown also includes releases found in loaded builds. Repository-discovered branches are saved for that organization and pipeline selection; click **Populate releases** again to update them. A selected release with no builds remains selected and shows an empty dashboard rather than silently switching branches. Populating releases does not load test results or change the applied dashboard.
+
+**Statistics per release**, above Tests, compares all releases in the loaded pipelines and date range, regardless of the release filter. The gray line counts unique tests per pipeline within each release. Green and red count tests whose latest execution within that release passed or failed, using the same execution ordering as the summary. Other outcomes count toward unique tests only; tests not rerun in a later build retain their previous latest outcome. Releases with builds but no tests show zero. Releases are sorted naturally by branch name; hover over points or expand **Release values** for exact counts. Table-name filters do not affect these statistics.
+
+Release selection and statistics are saved with preferences and the offline snapshot. Older snapshots require a refresh to discover releases and display the comparison chart.
 
 | Problem | What to do |
 | --- | --- |

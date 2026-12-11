@@ -25,9 +25,10 @@ async function connect() {
     failedOperation = {kind: 'connect'};
     showError({status: -1, operation: 'Read local server configuration', endpoint: '/api/config'}); return;
   }
-  if (preferences.organization && preferences.organization !== org) { preferences.selected = []; pipelines = []; markDirty(); }
+  if (preferences.organization && preferences.organization !== org) { preferences.selected = []; preferences.release = ''; pipelines = []; markDirty(); }
   authenticatedOrg = org;
   preferences.organization = org; savePreferences();
+  renderReleasePicker();
   if (failedOperation?.kind === 'connect') clearError();
   authPaused = false;
   if (failedOperation?.kind === 'load' && failedOperation.scope.organization === org && failedOperation.version === selectionVersion) {
@@ -35,11 +36,17 @@ async function connect() {
   } else begin('discover');
 }
 function wireEvents() {
+  $('populateReleases').addEventListener('click', () => {
+    const chosen = selectedPipelines();
+    if (!chosen.length) { $('status').textContent = 'Select at least one pipeline before populating releases.'; return; }
+    begin('releases', {organization: authenticatedOrg, pipelines: chosen});
+  });
   $('apply').addEventListener('click', () => {
     if (!authenticatedOrg) { $('status').textContent = 'Connect to the local server before applying a selection.'; return; }
     try {
       const scope = makeScope();
       preferences.selected = scope.pipelines.map(p => p.key);
+      preferences.release = scope.release;
       preferences.range = $('range').value; preferences.start = $('start').value; preferences.end = $('end').value; savePreferences();
       begin('load', scope);
     } catch (error) { $('status').textContent = error.message; }
@@ -48,7 +55,7 @@ function wireEvents() {
   $('retry').addEventListener('click', () => {
     if (!failedOperation) return;
     if (failedOperation.kind === 'connect') { connect(); return; }
-    if (failedOperation.kind === 'load' && failedOperation.version !== selectionVersion) {
+    if ((failedOperation.kind === 'load' || failedOperation.kind === 'releases') && failedOperation.version !== selectionVersion) {
       $('settings').open = true; $('status').textContent = 'Selection changed after the failed refresh. Apply the new selection.'; return;
     }
     begin(failedOperation.kind, failedOperation.scope);
@@ -56,7 +63,7 @@ function wireEvents() {
   $('clear').addEventListener('click', async () => {
     if (!confirm('Clear saved settings and the offline snapshot?')) return;
     cancelActive(); clearLegacyPatCookies(); snapshot = null; dirty = false;
-    preferences = {organization: authenticatedOrg, selected: [], range: '7', start: '', end: '', auto: false, tablePipeline: '', tableTest: '', pageSize: '25', sort: 'pipeline', direction: 1};
+    preferences = {organization: authenticatedOrg, selected: [], range: '7', start: '', end: '', release: '', auto: false, tablePipeline: '', tableTest: '', pageSize: '25', sort: 'pipeline', direction: 1};
     scheduleRefresh();
     try { localStorage.removeItem(PREF_KEY); } catch (_) { notice('Saved preferences could not be cleared.'); }
     try {
@@ -66,9 +73,12 @@ function wireEvents() {
     $('tablePipeline').value = $('tableTest').value = '';
     $('auto').checked = false; $('range').value = '7'; $('pageSize').value = '25'; syncDates();
     $('scope').textContent = 'No dashboard loaded'; $('lastRefresh').textContent = 'No successful refresh yet'; $('dashboard').hidden = true;
-    $('settings').open = true; $('status').textContent = 'Saved data cleared where browser storage allowed.'; clearError(); renderPicker();
+    $('settings').open = true; $('status').textContent = 'Saved data cleared where browser storage allowed.'; clearError(); renderPicker(); renderReleasePicker();
   });
   $('pickerSearch').addEventListener('input', renderPicker);
+  $('release').addEventListener('change', () => {
+    preferences.release = $('release').value; savePreferences(); markDirty();
+  });
   for (const id of ['range', 'start', 'end']) $(id).addEventListener('change', () => {
     if (id === 'range') syncDates();
     preferences.range = $('range').value; preferences.start = $('start').value; preferences.end = $('end').value; savePreferences(); markDirty();
@@ -96,12 +106,14 @@ async function initialize() {
   updateRefreshCountdown();
   $('timezone').textContent = 'Local timezone: ' + (Intl.DateTimeFormat().resolvedOptions().timeZone || 'browser local time');
   wireEvents();
+  renderReleasePicker();
   try { makeWorker(); } catch (_) { showError({status: -1, operation: 'Start background worker', endpoint: '', permission: ''}); }
   snapshot = await readSnapshot();
   if (snapshot) {
     const savedKeys = snapshot.scope.pipelines.map(p => p.key).sort();
     const selectedKeys = [...preferences.selected].sort();
     dirty = preferences.organization !== snapshot.scope.organization || preferences.range !== snapshot.scope.range ||
+      preferences.release !== (snapshot.scope.release || '') ||
       JSON.stringify(savedKeys) !== JSON.stringify(selectedKeys) ||
       (preferences.range === 'custom' && (preferences.start !== snapshot.scope.start || preferences.end !== snapshot.scope.end));
     renderSnapshot(); $('settings').open = false; $('status').textContent = dirty ? 'Saved dashboard. Apply pending selection changes to refresh.' : 'Saved dashboard. Connecting to local server.';

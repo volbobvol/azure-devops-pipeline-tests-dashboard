@@ -6,6 +6,8 @@
     header { justify-content: space-between; } header .scope { flex: 1 1 360px; }
     .panel, details { background: white; border: 1px solid #d5deea; border-radius: 8px; padding: 14px; margin: 12px 0; }
     summary { cursor: pointer; font-weight: 650; } label { display: inline-block; }
+    .panel > summary h2 { display: inline; margin: 0; }
+    .panel[open] > summary { margin-bottom: 10px; }
     input, select, button { font: inherit; } input:not([type=checkbox]), select { padding: 6px 8px; border: 1px solid #9aacc2; border-radius: 4px; max-width: 100%; }
     button { cursor: pointer; background: #fff; color: #174c80; border: 1px solid #8da7c0; padding: 6px 11px; border-radius: 4px; }
     button.primary { background: #075a9c; color: white; border-color: #075a9c; } button:disabled { opacity: .55; cursor: default; }
@@ -23,6 +25,7 @@
     #latestRun { margin-top: 12px; }
     .chart-wrap { overflow-x: auto; } svg { display: block; width: 100%; min-width: 600px; height: 260px; }
     .legend { display: flex; gap: 18px; flex-wrap: wrap; } .pass-key { color: #087c50; } .fail-key { color: #b3261e; }
+    .unique-key { color: #737b85; }
     .daily { max-height: 190px; overflow: auto; } .table-wrap { overflow-x: auto; }
     table { border-collapse: collapse; width: 100%; } th, td { padding: 7px; text-align: left; vertical-align: top; border-bottom: 1px solid #dce4ed; }
     .tests-table { table-layout: fixed; min-width: 800px; }
