@@ -634,11 +634,15 @@ test('renders and sorts period statistics, and requires refresh for older snapsh
       append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; },
       setAttribute(name, value) { this[name] = value; },
+      removeAttribute(name) { delete this[name]; },
     };
   }
   const nodes = new Map();
+  const sortButtons = ['pipeline', 'name', 'avgDuration', 'successRate', 'lastOutcome', 'buildNumber'].map(sort => ({
+    dataset: {sort}, parentElement: node('th'),
+  }));
   const ui = vm.createContext({
-    document: {createElement: node, querySelectorAll: () => []},
+    document: {createElement: node, querySelectorAll: () => sortButtons},
     $: id => {
       if (!nodes.has(id)) nodes.set(id, node('div'));
       return nodes.get(id);
@@ -654,10 +658,13 @@ test('renders and sorts period statistics, and requires refresh for older snapsh
 
   vm.runInContext(fs.readFileSync(path.join(scripts, 'render.js'), 'utf8'), ui);
   ui.renderTable();
+  assert.deepEqual(sortButtons.map(button => button.parentElement['aria-sort']),
+    [undefined, undefined, undefined, 'descending', undefined, undefined]);
   const rows = nodes.get('testRows').children;
   assert.deepEqual(rows.map(row => row.children[0].textContent), ['1', '2', '3']);
-  assert.deepEqual(rows.map(row => row.children[2].textContent), [longName, 'Never', 'Unknown']);
+  assert.deepEqual(rows.map(row => row.children[2].children[0].textContent), [longName, 'Never', 'Unknown']);
   assert.equal(rows[0].children[2].title, longName);
+  assert.equal(rows[0].children[2].children[0].tag, 'bdi');
   assert.equal(rows[0].children.length, 7);
   assert.equal(rows[0].children[3].textContent, '2.00 s');
   assert.equal(rows[0].children[4].textContent, '100.0%');
@@ -674,20 +681,28 @@ test('renders and sorts period statistics, and requires refresh for older snapsh
   assert.equal(nodes.get('testTableNote').hidden, true);
   assert.equal(ui.successRateText(0.01), '<0.1%');
   assert.equal(ui.successRateText(99.99), '>99.9%');
+  ui.preferences.direction = 1; ui.renderTable();
+  assert.equal(sortButtons[3].parentElement['aria-sort'], 'ascending');
+  assert.deepEqual(nodes.get('testRows').children.map(row => row.children[2].children[0].textContent), ['Never', longName, 'Unknown']);
+  ui.preferences.direction = -1;
   ui.preferences.pageSize = '2'; ui.page = 2;
   ui.renderTable();
   assert.equal(nodes.get('testRows').children[0].children[0].textContent, '3');
-  assert.equal(nodes.get('testRows').children[0].children[2].textContent, 'Unknown');
+  assert.equal(nodes.get('testRows').children[0].children[2].children[0].textContent, 'Unknown');
   ui.preferences.tableTest = 'never'; ui.page = 1;
   ui.renderTable();
   assert.equal(nodes.get('testRows').children[0].children[0].textContent, '1');
-  assert.equal(nodes.get('testRows').children[0].children[2].textContent, 'Never');
+  assert.equal(nodes.get('testRows').children[0].children[2].children[0].textContent, 'Never');
   ui.preferences.tableTest = ''; ui.preferences.pageSize = '25'; ui.preferences.sort = 'lastOutcome'; ui.preferences.direction = 1;
   ui.renderTable();
-  assert.deepEqual(nodes.get('testRows').children.map(row => row.children[2].textContent), ['Never', 'Unknown', longName]);
+  assert.deepEqual(sortButtons.map(button => button.parentElement['aria-sort']),
+    [undefined, undefined, undefined, undefined, 'ascending', undefined]);
+  assert.deepEqual(nodes.get('testRows').children.map(row => row.children[2].children[0].textContent), ['Never', 'Unknown', longName]);
   ui.preferences.tableTest = ''; ui.preferences.pageSize = '25'; ui.preferences.sort = 'outcome'; ui.preferences.direction = 1;
   ui.renderTable();
-  assert.deepEqual(nodes.get('testRows').children.map(row => row.children[2].textContent), [longName, 'Never', 'Unknown']);
+  assert.equal(sortButtons[0].parentElement['aria-sort'], 'ascending');
+  assert.equal(sortButtons[4].parentElement['aria-sort'], undefined);
+  assert.deepEqual(nodes.get('testRows').children.map(row => row.children[2].children[0].textContent), [longName, 'Never', 'Unknown']);
   ui.preferences.tableTest = 'no match';
   ui.renderTable();
   assert.equal(nodes.get('testRows').children[0].children[0].colSpan, 7);
@@ -697,7 +712,10 @@ test('renders and sorts period statistics, and requires refresh for older snapsh
   assert.match(nodes.get('testTableNote').textContent, /Refresh to load last-run results/);
   assert.equal(nodes.get('testTableNote').hidden, false);
   ui.snapshot.tableVersion = undefined;
+  ui.preferences.sort = 'avgDuration'; ui.preferences.direction = -1;
   ui.renderTable();
+  assert.equal(sortButtons[2].parentElement['aria-sort'], 'descending');
+  assert.equal(sortButtons[0].parentElement['aria-sort'], undefined);
   assert.equal(nodes.get('testRows').children[0].children[0].colSpan, 7);
   assert.match(nodes.get('testRows').children[0].children[0].textContent, /Refresh to load/);
 });

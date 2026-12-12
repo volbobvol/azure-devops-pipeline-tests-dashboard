@@ -163,6 +163,11 @@ function successRateText(rate) {
 function renderTable() {
   if (!snapshot) return;
   const tbody = $('testRows'); tbody.replaceChildren();
+  const sort = preferences.sort === 'duration' ? 'avgDuration' : preferences.sort === 'outcome' ? 'pipeline' : preferences.sort, direction = preferences.direction;
+  document.querySelectorAll('[data-sort]').forEach(button => {
+    if (button.dataset.sort === sort) button.parentElement.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+    else button.parentElement.removeAttribute('aria-sort');
+  });
   const note = $('testTableNote');
   note.hidden = snapshot.tableVersion !== 2;
   note.textContent = note.hidden ? '' : 'Refresh to load last-run results for this saved snapshot.';
@@ -175,7 +180,6 @@ function renderTable() {
   }
   const p = preferences.tablePipeline.toLocaleLowerCase(), t = preferences.tableTest.toLocaleLowerCase();
   const rows = snapshot.table.filter(row => row.pipeline.toLocaleLowerCase().includes(p) && row.name.toLocaleLowerCase().includes(t));
-  const sort = preferences.sort === 'duration' ? 'avgDuration' : preferences.sort === 'outcome' ? 'pipeline' : preferences.sort, direction = preferences.direction;
   rows.sort((a, b) => {
     let comparison;
     if (sort === 'avgDuration' || sort === 'successRate') {
@@ -189,7 +193,7 @@ function renderTable() {
   const pageStart = (page - 1) * size;
   for (const [index, row] of rows.slice(pageStart, pageStart + size).entries()) {
     const tr = document.createElement('tr');
-    const name = el('td', row.name, 'test-name'); name.title = row.name;
+    const name = el('td', '', 'test-name'); name.title = row.name; name.append(el('bdi', row.name));
     tr.append(el('td', String(pageStart + index + 1)), el('td', row.pipeline), name, el('td', durationText(row.avgDuration)));
     const rate = el('td', successRateText(row.successRate), 'success-rate');
     if (row.successRate !== null) rate.style.backgroundColor = `hsl(${row.successRate * 1.2} 60% 92%)`;
@@ -204,5 +208,4 @@ function renderTable() {
   if (!rows.length) { const tr = document.createElement('tr'), td = el('td', 'No matching tests.'); td.colSpan = 7; tr.append(td); tbody.append(tr); }
   $('pageInfo').textContent = `Page ${page} of ${pages} · ${rows.length} tests`;
   $('previous').disabled = page <= 1; $('next').disabled = page >= pages;
-  document.querySelectorAll('[data-sort]').forEach(button => button.parentElement.setAttribute('aria-sort', button.dataset.sort === sort ? (direction === 1 ? 'ascending' : 'descending') : 'none'));
 }

@@ -33,12 +33,15 @@
     .tests-table th:nth-child(4), .tests-table th:nth-child(5), .tests-table th:nth-child(6) { width: 10%; }
     .tests-table th:nth-child(7) { width: 14%; }
     .tests-table th, .tests-table td { overflow-wrap: anywhere; }
-    .tests-table .test-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+    .tests-table .test-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; cursor: help; }
     .tests-table .last-outcome-passed { color: #087c50; }
     .tests-table .last-outcome-failed { color: #b3261e; }
     #dailyRows tr.no-runs td, #testRows td.success-rate { background: #edf0f3; }
     #dailyRows tr.no-failures td { background: #e4f4e8; }
     #dailyRows tr.has-failures td { background: #fce8e7; }
     th button { border: 0; padding: 0; background: transparent; font-weight: 700; text-align: left; }
+    .sort-indicator::after { margin-left: .35em; font-size: .75em; }
+    th[aria-sort="ascending"] .sort-indicator::after { content: "\25B2"; }
+    th[aria-sort="descending"] .sort-indicator::after { content: "\25BC"; }
     .pagination-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
     [hidden] { display: none !important; }
