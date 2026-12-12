@@ -10,7 +10,7 @@ function refreshDashboard() {
 async function connect() {
   let response;
   try {
-    response = await fetch('/api/config', {headers: {'X-Dashboard-Request': '1'}, credentials: 'omit', cache: 'no-store'});
+    response = await fetch('/api/config', {headers: {'X-Dashboard-Request': '1'}, credentials: 'same-origin', cache: 'no-store'});
   } catch (_) {
     failedOperation = {kind: 'connect'};
     showError({status: 0, operation: 'Connect to local server', endpoint: '/api/config'}); return;

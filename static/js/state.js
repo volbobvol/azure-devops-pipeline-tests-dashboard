@@ -250,7 +250,7 @@ function showError(error) {
   let detail = error.operation + (error.endpoint ? ' (' + error.endpoint + ')' : '') + '.';
   if (error.status === 401) { $('bannerTitle').textContent = 'Authentication failed. Azure DevOps rejected the PAT.'; detail += ' Update .env and restart the local server.'; authPaused = true; }
   else if (error.status === 403) { $('bannerTitle').textContent = 'Access denied.'; detail += error.permission ? ' Required permission: ' + error.permission + '.' : ''; }
-  else if (error.status === 0) { $('bannerTitle').textContent = 'Connection could not be verified.'; detail += ' Start the local Python server and open http://localhost:8081/ in this browser.'; }
+  else if (error.status === 0) { $('bannerTitle').textContent = 'Connection could not be verified.'; detail += ' Start the Python server and check the dashboard address or tunnel connection.'; }
   else { $('bannerTitle').textContent = 'Azure DevOps request failed.'; detail += error.status > 0 ? ' HTTP ' + error.status + '.' : ' The response or background worker was invalid.'; }
   if (error.apiVersion) detail += ' API version: ' + error.apiVersion + '.';
   if (error.detail) detail += ' Server message: ' + error.detail;

@@ -23,7 +23,11 @@ Install Python 3.10 or later from [python.org](https://www.python.org/downloads/
    If `py` is unavailable, use `python server.py` (or `python3` on macOS/Linux).
 3. Keep the terminal open and visit [http://localhost:8081/](http://localhost:8081/) in Edge or Chrome. The dashboard connects automatically; select pipelines and dates, then **Apply**. Press Ctrl+C in the terminal to stop the server.
 
-The server uses only Python's standard library, listens on `127.0.0.1:8081`, and forwards read-only API requests only to the configured organization. It reads the PAT from `.env` and sends it only to that organization; it does not send the PAT to the browser or log it and does not follow redirects. The dashboard must be opened from the local server: opening the HTML file directly or hosting it on GitHub Pages cannot use the proxy. The server needs network access (and VPN, if applicable) to Azure DevOps; it validates HTTPS certificates.
+The server uses only Python's standard library, listens on `127.0.0.1:8081`, and forwards read-only API requests only to the configured organization. It reads the PAT from `.env` and sends it only to that organization; it does not send the PAT to the browser or log it and does not follow redirects. The dashboard must be served by the Python server: opening the HTML file directly or hosting it on GitHub Pages cannot use the proxy. The server needs network access (and VPN, if applicable) to Azure DevOps; it validates HTTPS certificates.
+
+To access it through ngrok, copy `policy.example.yaml` to `policy.yaml` if it does not already exist, and replace the example credentials with your own strong credentials. Start the server, run `ngrok http 8081 --traffic-policy-file policy.yaml`, and open the HTTPS URL provided by ngrok. Do not configure ngrok to rewrite the Host header. The local `policy.yaml` is ignored by Git; do not share or commit it.
+
+**Security warning:** The server accepts requests for any host and has no user authentication. Anyone able to access the tunnel can use the configured PAT's read permissions to retrieve Azure DevOps data. Malicious websites may also access the local proxy through DNS rebinding, even without a tunnel. Restrict tunnel access with authentication and network controls, use a minimally scoped PAT, and run the server only when needed.
 
 The `.env` file contains a plaintext secret: restrict access to your user account, do not share or commit it, and delete or rotate the PAT when no longer needed. `.env` is ignored by Git. Anyone with sufficient access to your computer can read the file or use the running local proxy. Legacy remembered PAT cookies are removed when the dashboard starts; if removal fails, delete them in browser settings.
 
@@ -47,7 +51,7 @@ Refresh retrieves the selected period, reusing cached test-run lists and results
 
 Copy the browser's address to share the current view. It contains the selected pipelines, release and dates, pending changes, panel expansion, searches, table sort and page, and auto-refresh setting. The link takes precedence over the recipient's saved preferences. Opening it automatically discovers pipelines and releases and fetches the displayed data; an unavailable pipeline, organization mismatch, or request failure is reported. If release discovery fails, the dashboard data is still fetched and the release error remains visible.
 
-Each recipient must run this dashboard locally on port 8081, configure the same organization in their own `.env`, and have access to the selected pipelines and test data. Release discovery also requires **Code: Read**. `localhost` in the link refers to the recipient's computer. The link contains no PAT or test results, but does contain organization details and filter text, so share it accordingly. The view is stored in the URL fragment and is not sent to the server as part of the page request.
+For a localhost link, each recipient must run this dashboard locally on port 8081, configure the same organization in their own `.env`, and have access to the selected pipelines and test data. `localhost` in the link refers to the recipient's computer. A tunnel link instead uses the server and PAT behind that tunnel; restrict access as described above. Release discovery also requires **Code: Read**. The link contains no PAT or test results, but does contain organization details and filter text, so share it accordingly. The view is stored in the URL fragment and is not sent to the server as part of the page request.
 
 The applied date bounds and timezone are preserved when the link is opened, including for preset ranges. A later refresh recalculates preset dates using the recipient's local calendar. Results are fetched again rather than copied: changed Azure DevOps data, permissions, or local caches can produce different results. Individual timestamps are displayed in the recipient's local timezone.
 
@@ -77,7 +81,7 @@ Release selection and statistics are saved with preferences and the offline snap
 | HTTP 401 | Update the PAT in `.env`, restart the server, and retry; automatic retries pause until then. |
 | HTTP 403 | Check PAT scopes and project permissions. |
 | HTTP 409 | The configured organization changed; reload the dashboard. |
-| Local connection failed | Start the Python server and open `http://localhost:8081/`, not the HTML file. Check whether port 8081 is already in use. |
+| Connection failed | Start the Python server and open `http://localhost:8081/` or the tunnel URL, not the HTML file. Check whether port 8081 is already in use and whether the tunnel is running. |
 | Dashboard client disconnected | A local request ended before its response was delivered. If the dashboard is still loading or shows an error, retry the operation. |
 | HTTP 502 | Check network/VPN access, trusted TLS certificates and the server message. Redirects are not followed. |
 

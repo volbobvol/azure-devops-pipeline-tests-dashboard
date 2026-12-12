@@ -207,10 +207,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_body(status, body, content_type, headers)
 
     def do_GET(self):
-        host = f"localhost:{self.server.server_port}"
-        if self.headers.get("Host", "").lower() != host:
-            self.send_problem(403, "Use the localhost address shown when the server starts.")
-            return
+        host = self.headers.get("Host", "").lower()
         url = urlsplit(self.path)
         if url.path in STATIC_FILES and not url.query:
             filename, content_type = STATIC_FILES[url.path]
@@ -226,10 +223,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         origin = self.headers.get("Origin")
         site = self.headers.get("Sec-Fetch-Site")
-        if ((origin and origin != f"http://{host}") or
+        if ((origin and origin.lower() not in (f"http://{host}", f"https://{host}")) or
                 (site and site not in ("same-origin", "none")) or
                 self.headers.get("X-Dashboard-Request") != "1"):
-            self.send_problem(403, "Requests must come from the local dashboard.")
+            self.send_problem(403, "Requests must come from the dashboard.")
             return
         if url.path == "/api/config":
             if url.query:

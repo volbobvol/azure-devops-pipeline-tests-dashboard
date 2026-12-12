@@ -36,11 +36,53 @@ test('rejects insecure or ambiguous URLs and invalid cloud paths', () => {
 });
 
 function loadWorker(context) {
+  context.self.location ||= new URL('http://localhost:8081/static/js/worker.js');
   context.importScripts = (...files) => {
     for (const file of files) vm.runInContext(fs.readFileSync(path.join(scripts, file), 'utf8'), context);
   };
   vm.runInContext(workerSource, context);
 }
+
+test('worker sends API requests to the dashboard origin', async () => {
+  for (const origin of ['http://localhost:8081', 'https://dashboard.example.ngrok.app']) {
+    const calls = [];
+    const context = vm.createContext({
+      URL, setTimeout, clearTimeout, btoa,
+      self: {location: new URL(origin + '/static/js/worker.js')}, postMessage() {},
+      async fetch(address, options) {
+        calls.push({url: new URL(address), options});
+        return {ok: true, headers: {get: () => null}, json: async () => ({value: []})};
+      },
+    });
+    loadWorker(context);
+    await context.request('https://tfs.example.com/tfs/collection', '/_apis/projects', {}, 'Discover', '');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url.origin, origin);
+    assert.equal(calls[0].url.pathname, '/api/_apis/projects');
+    assert.equal(calls[0].options.credentials, 'same-origin');
+  }
+});
+
+test('configuration requests include same-origin tunnel credentials', async () => {
+  const app = fs.readFileSync(path.join(scripts, 'app.js'), 'utf8');
+  const start = app.indexOf('async function connect()');
+  const end = app.indexOf('function wireEvents()', start);
+  assert.ok(start !== -1 && end !== -1);
+  let request;
+  const context = vm.createContext({
+    async fetch(address, options) {
+      request = {address, options};
+      return {ok: true, json: async () => ({organization: 'https://example.com'})};
+    },
+    normalizeOrganization: org => org,
+    urlRestore: null, preferences: {}, failedOperation: null,
+    savePreferences() {}, renderReleasePicker() {}, begin() {},
+  });
+  vm.runInContext(app.slice(start, end), context);
+  await context.connect();
+  assert.equal(request.address, '/api/config');
+  assert.equal(request.options.credentials, 'same-origin');
+});
 
 test('countdown follows the worker schedule and reflects waiting and refresh states', async () => {
   let now = 100000, tick, refreshes = 0;
@@ -132,7 +174,7 @@ for (const [org, version] of [
       assert.equal(options.headers.Authorization, undefined);
       assert.equal(options.headers['X-Azure-Organization'], org);
       assert.equal(options.headers['X-Dashboard-Request'], '1');
-      assert.equal(options.credentials, 'omit');
+      assert.equal(options.credentials, 'same-origin');
       assert.equal(options.redirect, 'error');
     }
   });
@@ -239,7 +281,7 @@ test('removes previously remembered PAT cookies without touching other cookies',
   assert.deepEqual([...cookies], [['other', 'keep']]);
 });
 
-test('explains local server failures while retaining the previous snapshot', () => {
+test('explains connection failures while retaining the previous snapshot', () => {
   const nodes = new Map();
   const showErrorStart = state.indexOf('function showError(error)');
   const showErrorEnd = state.indexOf('function clearError()', showErrorStart);
@@ -255,8 +297,8 @@ test('explains local server failures while retaining the previous snapshot', () 
   vm.runInContext(state.slice(showErrorStart, showErrorEnd), ui);
   ui.showError({status: 0, operation: 'Read test runs', endpoint: '/project/_apis/test/runs'});
   const detail = nodes.get('bannerDetail').textContent;
-  assert.match(detail, /Start the local Python server/);
-  assert.match(detail, /http:\/\/localhost:8081\//);
+  assert.match(detail, /Start the Python server/);
+  assert.match(detail, /tunnel connection/);
   assert.match(detail, /Showing data from/);
 });
 

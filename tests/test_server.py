@@ -113,7 +113,22 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request("/.env")[0], 404)
         self.assertEqual(self.request("/static/js/../../server.py")[0], 404)
         self.assertEqual(self.request("/static/js/%2e%2e/%2e%2e/server.py")[0], 404)
-        self.assertEqual(self.request("/", {"Host": "attacker.example"})[0], 403)
+
+    def test_dashboard_and_api_work_with_tunnel_host(self):
+        host = "dashboard.example.ngrok.app"
+        headers = {
+            "Host": host,
+            "Origin": f"https://{host}",
+            "Sec-Fetch-Site": "same-origin",
+            "X-Dashboard-Request": "1",
+            "X-Azure-Organization": ORG,
+        }
+        self.assertEqual(self.request("/", {"Host": host})[0], 200)
+        self.assertEqual(self.request("/api/config", headers)[0], 200)
+        self.httpd.opener.open.return_value = FakeResponse(200, b'{"value":[]}')
+        self.assertEqual(self.request(API, headers)[0], 200)
+        self.assertEqual(self.request("/api/config", {**headers, "Origin": "https://other.example"})[0], 403)
+        self.assertEqual(self.request("/api/config", {**headers, "Sec-Fetch-Site": "cross-site"})[0], 403)
 
     def test_server_port_cannot_be_shared_with_another_listener(self):
         with self.assertRaises(OSError):
@@ -271,7 +286,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn("Could not save API cache", stderr.getvalue())
         self.assertEqual(list(self.httpd.cache_dir.glob("*.json")), [])
 
-    def test_rejects_cross_origin_unapproved_hosts_and_unexpected_paths(self):
+    def test_rejects_cross_origin_and_unexpected_paths(self):
         checks = [
             (API, {"Host": "attacker.example"}),
             (API, {**self.auth(), "Origin": "https://attacker.example"}),

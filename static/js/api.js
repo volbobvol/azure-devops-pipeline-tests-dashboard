@@ -3,7 +3,7 @@ function failure(status, operation, endpoint, permission) {
   return {status, operation, endpoint, permission};
 }
 async function request(org, path, params, operation, permission) {
-  const url = new URL('http://localhost:8081/api' + path);
+  const url = new URL('/api' + path, self.location.origin);
   const apiVersion = new URL(org).hostname === 'dev.azure.com' ? '7.1' : '5.0';
   for (const [key, value] of Object.entries({...params, 'api-version': apiVersion})) {
     if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
@@ -11,7 +11,7 @@ async function request(org, path, params, operation, permission) {
   for (let attempt = 0; attempt < 4; attempt++) {
     let response;
     try {
-      response = await fetch(url.href, {headers: {'X-Dashboard-Request': '1', 'X-Azure-Organization': org}, credentials: 'omit', redirect: 'error', cache: 'no-store'});
+      response = await fetch(url.href, {headers: {'X-Dashboard-Request': '1', 'X-Azure-Organization': org}, credentials: 'same-origin', redirect: 'error', cache: 'no-store'});
     } catch (_) {
       if (attempt < 3) { await pause(500 * 2 ** attempt); continue; }
       throw failure(0, operation, path, permission);
