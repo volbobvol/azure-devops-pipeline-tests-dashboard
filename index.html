@@ -41,22 +41,22 @@
   </details>
 
   <div id="dashboard" hidden>
-    <details class="panel" open><summary><h2>Summary</h2></summary><div id="metrics" class="metrics"></div><div id="summaryNote" class="muted"></div><div id="latestRun"></div></details>
-    <details class="panel" open>
+    <details id="panelSummary" class="panel" open><summary><h2>Summary</h2></summary><div id="metrics" class="metrics"></div><div id="summaryNote" class="muted"></div><div id="latestRun"></div></details>
+    <details id="panelExecutions" class="panel" open>
       <summary><h2>Executions by build finish date</h2></summary>
       <div class="legend"><span class="pass-key">━━ Passed</span><span class="fail-key">┄┄ Failed</span><span class="muted">Each result counts once, including attempts.</span></div>
       <div class="chart-wrap"><svg id="chart" role="img" aria-label="Passed and failed test executions by local build finish date"></svg></div>
-      <details class="daily"><summary>Daily values and build coverage</summary><div class="table-wrap"><table><thead><tr><th>Date</th><th>Pipeline runs</th><th>Passed</th><th>Failed</th><th>Other</th><th>Coverage</th></tr></thead><tbody id="dailyRows"></tbody></table></div></details>
+      <details id="dailyValues" class="daily"><summary>Daily values and build coverage</summary><div class="table-wrap"><table><thead><tr><th>Date</th><th>Pipeline runs</th><th>Passed</th><th>Failed</th><th>Other</th><th>Coverage</th></tr></thead><tbody id="dailyRows"></tbody></table></div></details>
     </details>
-    <details class="panel" open>
+    <details id="panelReleases" class="panel" open>
       <summary><h2>Statistics per release</h2></summary>
       <p class="muted">All releases in the selected pipelines and period, regardless of the release filter. Unique tests are counted per pipeline; passed and failed use each test's latest execution within that release. Other outcomes count only toward unique tests.</p>
       <div class="legend"><span class="unique-key">━━ Total Tests</span><span class="pass-key">━━ Latest passed</span><span class="fail-key">┄┄ Latest failed</span></div>
       <p id="releaseNote" class="muted"></p>
       <div class="chart-wrap"><svg id="releaseChart" role="img" aria-label="Total tests and latest passed and failed tests per release"></svg></div>
-      <details class="daily"><summary>Release values</summary><div class="table-wrap"><table><thead><tr><th>Release</th><th>Total Tests</th><th>Latest passed</th><th>Latest failed</th></tr></thead><tbody id="releaseRows"></tbody></table></div></details>
+      <details id="releaseValues" class="daily"><summary>Release values</summary><div class="table-wrap"><table><thead><tr><th>Release</th><th>Total Tests</th><th>Latest passed</th><th>Latest failed</th></tr></thead><tbody id="releaseRows"></tbody></table></div></details>
     </details>
-    <details class="panel" open>
+    <details id="panelTests" class="panel" open>
       <summary><h2>Tests</h2></summary>
       <p class="muted">Distinct tests per pipeline across the selected period. Average duration includes results with a duration; success rate is passed / (passed + failed), excluding other outcomes. Last Run shows each test's latest execution.</p>
       <div id="testTableNote" class="muted" hidden></div>

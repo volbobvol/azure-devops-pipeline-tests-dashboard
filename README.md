@@ -43,6 +43,14 @@ Row numbers follow the current filtered and sorted list across pages. **Last Run
 
 Refresh retrieves the selected period, reusing cached test-run lists and results as described below. Hourly refresh works while the page is open and connected; its countdown shows the time until the next refresh, or waiting when no refresh is scheduled. After sleep it performs one overdue refresh. Preset dates move with the local calendar. Preferences and the last snapshot are saved in browser storage; the PAT is not stored there.
 
+## Sharing a dashboard
+
+Copy the browser's address to share the current view. It contains the selected pipelines, release and dates, pending changes, panel expansion, searches, table sort and page, and auto-refresh setting. The link takes precedence over the recipient's saved preferences. Opening it automatically discovers pipelines and releases and fetches the displayed data; an unavailable pipeline, organization mismatch, or request failure is reported. If release discovery fails, the dashboard data is still fetched and the release error remains visible.
+
+Each recipient must run this dashboard locally on port 8081, configure the same organization in their own `.env`, and have access to the selected pipelines and test data. Release discovery also requires **Code: Read**. `localhost` in the link refers to the recipient's computer. The link contains no PAT or test results, but does contain organization details and filter text, so share it accordingly. The view is stored in the URL fragment and is not sent to the server as part of the page request.
+
+The applied date bounds and timezone are preserved when the link is opened, including for preset ranges. A later refresh recalculates preset dates using the recipient's local calendar. Results are fetched again rather than copied: changed Azure DevOps data, permissions, or local caches can produce different results. Individual timestamps are displayed in the recipient's local timezone.
+
 ## Local API cache
 
 The server saves successful test-run lists scoped to a build (`test/runs?buildUri=...`) and individual test-run result pages (`test/runs/{id}/results`) in `cache/` beside `server.py`. The dashboard requests these only for completed builds. Each unique full upstream URL, including organization, query parameters, pagination and API version, gets one `.json` file. Filenames replace special characters with dashes, truncate the readable prefix for Windows path limits, and append a SHA-256 URL hash to avoid collisions. Files contain the URL, JSON response and continuation-token metadata; the PAT and authorization headers are not saved.

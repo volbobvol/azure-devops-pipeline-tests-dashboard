@@ -609,6 +609,7 @@ test('renders and sorts period statistics, and requires refresh for older snapsh
       {pipeline: 'P', name: longName, lastOutcome: 'pAssed', avgDuration: 2000, successRate: 100, projectId: 'p', buildId: 1, buildNumber: '1'},
     ]},
   });
+
   vm.runInContext(fs.readFileSync(path.join(scripts, 'render.js'), 'utf8'), ui);
   ui.renderTable();
   const rows = nodes.get('testRows').children;
@@ -657,4 +658,123 @@ test('renders and sorts period statistics, and requires refresh for older snapsh
   ui.renderTable();
   assert.equal(nodes.get('testRows').children[0].children[0].colSpan, 7);
   assert.match(nodes.get('testRows').children[0].children[0].textContent, /Refresh to load/);
+});
+
+
+test('shared URLs restore pending and applied selections and automatically discover releases and data', async () => {
+  const app = fs.readFileSync(path.join(scripts, 'app.js'), 'utf8').replace(/\ninitialize\(\);\s*$/, '');
+  const org = 'https://example.com', keyA = JSON.stringify(['project', '1']), keyB = JSON.stringify(['project', '2']);
+  const pipelineA = {key: keyA, projectId: 'project', definitionId: 1, label: 'A'};
+  const pipelineB = {key: keyB, projectId: 'project', definitionId: 2, label: 'B'};
+  const scope = {organization: org, pipelines: [pipelineA], range: 'custom', start: '2025-01-01', end: '2025-01-03',
+    fromUtc: '2024-12-31T23:00:00.000Z', toUtc: '2025-01-03T23:00:00.000Z',
+    timezone: 'Europe/Vienna', release: 'refs/heads/release/1'};
+  function createUi(address) {
+    const nodes = new Map(), messages = [], storage = new Map();
+    const node = id => {
+      if (!nodes.has(id)) nodes.set(id, {value: '', open: false, checked: false, events: {},
+        addEventListener(type, handler) { this.events[type] = handler; }});
+      return nodes.get(id);
+    };
+    const location = new URL(address);
+    const context = vm.createContext({
+      URL, URLSearchParams, Intl, location, messages, setInterval: () => 1, clearInterval() {},
+      document: {getElementById: node, querySelectorAll: () => [], addEventListener() {}},
+      history: {replaceState(_state, _title, url) { location.href = url.href; }},
+      localStorage: {getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key)},
+      fetch: async () => ({ok: true, json: async () => ({organization: org})}),
+    });
+    vm.runInContext(state + '\n' + app + `
+      clearLegacyPatCookies = () => {};
+      readSnapshot = () => { throw new Error('URL must not load a local snapshot'); };
+      saveSnapshot = async () => {};
+      renderPicker = () => {};
+      renderReleasePicker = () => { $('release').value = preferences.release; };
+      renderSnapshot = () => {};
+      renderTable = () => {};
+      makeWorker = () => { worker = {postMessage: message => messages.push(message), terminate() {}}; };
+    `, context);
+    return {context, node, location, messages, storage};
+  }
+  const sender = createUi('http://localhost:8081/');
+  sender.context.scope = scope;
+  sender.node('range').value = 'custom'; sender.node('start').value = '2025-02-01'; sender.node('end').value = '2025-02-02';
+  sender.node('pickerSearch').value = 'B & test';
+  for (const id of ['settings', 'panelSummary', 'panelExecutions', 'dailyValues', 'panelReleases', 'releaseValues', 'panelTests']) sender.node(id).open = true;
+  sender.node('panelSummary').open = false; sender.node('releaseValues').open = false;
+  vm.runInContext(`authenticatedOrg = '${org}'; urlReady = true; snapshot = {scope};
+    preferences = {...preferences, organization: authenticatedOrg, selected: [${JSON.stringify(keyB)}],
+      range: 'custom', start: '2025-02-01', end: '2025-02-02', release: 'refs/heads/release/2',
+      tablePipeline: 'B', tableTest: 'foo & bar', pageSize: '50', sort: 'successRate', direction: -1, auto: true};
+    page = 2; syncUrl();`, sender.context);
+  const view = JSON.parse(new URLSearchParams(sender.location.hash.slice(1)).get('view'));
+  assert.equal(view.applied.selected[0], keyA);
+  assert.equal(view.selection.selected[0], keyB);
+  assert.equal(view.page, 2);
+  assert.ok(!sender.location.href.includes('PAT'));
+
+  const recipient = createUi(sender.location.href);
+  recipient.storage.set('pipeline-dashboard-preferences-v1', JSON.stringify({organization: 'https://other.example.com', selected: ['wrong']}));
+  await recipient.context.initialize();
+  let request = recipient.messages.find(message => message.type === 'discover');
+  assert.ok(request);
+  await recipient.context.handleWorkerMessage({data: {type: 'discovered', id: request.id, pipelines: [pipelineA, pipelineB]}});
+  request = recipient.messages.find(message => message.type === 'releases');
+  assert.deepEqual(Array.from(request.scope.pipelines, pipeline => pipeline.key), [keyB]);
+  await recipient.context.handleWorkerMessage({data: {type: 'releases', id: request.id, branches: ['refs/heads/release/2'], missing: []}});
+  request = recipient.messages.find(message => message.type === 'load');
+  assert.deepEqual(Array.from(request.scope.pipelines, pipeline => pipeline.key), [keyA]);
+  assert.equal(request.scope.fromUtc, scope.fromUtc);
+  assert.equal(request.scope.timezone, scope.timezone);
+  await recipient.context.handleWorkerMessage({data: {type: 'loaded', id: request.id, snapshot: {scope: request.scope}}});
+  assert.equal(vm.runInContext('dirty', recipient.context), true);
+  assert.equal(recipient.node('panelSummary').open, false);
+  assert.equal(recipient.node('releaseValues').open, false);
+  assert.equal(recipient.node('settings').open, true);
+  assert.equal(recipient.node('pickerSearch').value, 'B & test');
+  assert.equal(recipient.node('tableTest').value, 'foo & bar');
+  assert.equal(vm.runInContext('page', recipient.context), 2);
+  assert.match(recipient.node('status').textContent, /pending selection/);
+  recipient.node('tableTest').value = 'changed';
+  recipient.node('tableTest').events.input();
+  const updated = JSON.parse(new URLSearchParams(recipient.location.hash.slice(1)).get('view'));
+  assert.equal(updated.tableTest, 'changed');
+  assert.equal(updated.page, 1);
+  assert.equal(updated.applied.selected[0], keyA);
+
+  const withoutCodePermission = createUi(sender.location.href);
+  await withoutCodePermission.context.initialize();
+  request = withoutCodePermission.messages.find(message => message.type === 'discover');
+  await withoutCodePermission.context.handleWorkerMessage({data: {type: 'discovered', id: request.id, pipelines: [pipelineA, pipelineB]}});
+  request = withoutCodePermission.messages.find(message => message.type === 'releases');
+  await withoutCodePermission.context.handleWorkerMessage({data: {type: 'error', id: request.id,
+    error: {status: 403, operation: 'Read release branches', permission: 'Code: Read'}}});
+  request = withoutCodePermission.messages.find(message => message.type === 'load');
+  assert.ok(request, 'data loading continues after release discovery fails');
+  await withoutCodePermission.context.handleWorkerMessage({data: {type: 'loaded', id: request.id, snapshot: {scope: request.scope}}});
+  assert.equal(withoutCodePermission.node('banner').hidden, false);
+  assert.match(withoutCodePermission.node('bannerDetail').textContent, /Code: Read/);
+});
+
+test('invalid dashboard links and unavailable pipelines are reported', async () => {
+  const nodes = new Map();
+  const context = vm.createContext({URL, URLSearchParams, Intl, location: new URL('http://localhost:8081/#view=invalid'),
+    document: {getElementById(id) { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); }}});
+  vm.runInContext(state, context);
+  assert.throws(() => context.readUrlState(), /invalid or unsupported/);
+  vm.runInContext(`authenticatedOrg = 'https://example.com'; urlRestore = {selection: {selected: ['missing']}, applied: null};
+    active = {kind: 'discover', id: 1}; renderPicker = () => {}; scheduleRefresh = () => {};`, context);
+  await context.handleWorkerMessage({data: {type: 'discovered', id: 1, pipelines: []}});
+  assert.match(nodes.get('status').textContent, /unavailable or inaccessible/);
+});
+
+test('release and daily statistics use the shared scope timezone', () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(scripts, 'aggregate.js'), 'utf8'), context);
+  const pipeline = {key: 'p', projectId: 'p', label: 'Pipeline'};
+  const result = context.aggregate({start: '2025-01-02', end: '2025-01-02', timezone: 'Europe/Vienna', release: ''}, [{
+    id: 1, pipeline, finishTime: '2025-01-01T23:30:00Z', sourceBranch: 'refs/heads/release/1', results: [],
+  }]);
+  assert.equal(result.daily[0].builds, 1);
+  assert.equal(result.releases.length, 1);
 });

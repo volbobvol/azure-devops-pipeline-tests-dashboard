@@ -7,6 +7,78 @@ let snapshot = null, pipelines = [], authenticatedOrg = '', worker, active = nul
 let failedOperation = null, authPaused = false, dirty = false, selectionVersion = 0, page = 1, storageMessages = new Set();
 let snapshotWrites = Promise.resolve();
 let nextRefreshAt = 0, countdownTimer = null;
+const panelIds = ['settings', 'panelSummary', 'panelExecutions', 'dailyValues', 'panelReleases', 'releaseValues', 'panelTests'];
+let urlReady = false, urlRestore = null;
+
+function readUrlState() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (!params.has('view')) return null;
+  const invalid = () => { throw new Error('The dashboard link is invalid or unsupported.'); };
+  let view;
+  try { view = JSON.parse(params.get('view')); } catch (_) { return invalid(); }
+  const strings = values => Array.isArray(values) && values.every(value => typeof value === 'string');
+  const selection = value => value && strings(value.selected) &&
+    ['7', '30', 'custom'].includes(value.range) && typeof value.start === 'string' &&
+    typeof value.end === 'string' && typeof value.release === 'string';
+  if (!view || view.version !== 1 || typeof view.organization !== 'string' ||
+      !selection(view.selection) || !view.panels || !panelIds.every(id => typeof view.panels[id] === 'boolean') ||
+      typeof view.pickerSearch !== 'string' || typeof view.tablePipeline !== 'string' ||
+      typeof view.tableTest !== 'string' || !['25', '50', '100'].includes(view.pageSize) ||
+      !['pipeline', 'name', 'avgDuration', 'successRate', 'lastOutcome', 'buildNumber'].includes(view.sort) ||
+      ![-1, 1].includes(view.direction) || !Number.isSafeInteger(view.page) || view.page < 1 ||
+      typeof view.auto !== 'boolean') return invalid();
+  try { if (normalizeOrganization(view.organization) !== view.organization) return invalid(); } catch (_) { return invalid(); }
+  if (view.applied !== null) {
+    const applied = view.applied;
+    if (!selection(applied) || !applied.selected.length || typeof applied.timezone !== 'string' ||
+        typeof applied.fromUtc !== 'string' || typeof applied.toUtc !== 'string' ||
+        !Number.isFinite(Date.parse(applied.fromUtc)) || !Number.isFinite(Date.parse(applied.toUtc)) ||
+        Date.parse(applied.fromUtc) >= Date.parse(applied.toUtc)) return invalid();
+    try {
+      datesFor('custom', applied.start, applied.end);
+      new Intl.DateTimeFormat('en', {timeZone: applied.timezone});
+    } catch (_) { return invalid(); }
+  }
+  return view;
+}
+function appliedUrlScope(scope) {
+  return {selected: scope.pipelines.map(p => p.key), range: scope.range, start: scope.start, end: scope.end,
+    release: scope.release || '', fromUtc: scope.fromUtc, toUtc: scope.toUtc, timezone: scope.timezone};
+}
+function syncUrl() {
+  if (!urlReady || !authenticatedOrg) return;
+  const view = {version: 1, organization: authenticatedOrg,
+    selection: {selected: preferences.selected, range: $('range').value, start: $('start').value, end: $('end').value, release: preferences.release},
+    applied: snapshot ? appliedUrlScope(snapshot.scope) : urlRestore?.applied || null,
+    panels: Object.fromEntries(panelIds.map(id => [id, $(id).open])),
+    pickerSearch: $('pickerSearch').value, tablePipeline: preferences.tablePipeline, tableTest: preferences.tableTest,
+    pageSize: preferences.pageSize, sort: preferences.sort === 'duration' ? 'avgDuration' :
+      preferences.sort === 'outcome' ? 'pipeline' : preferences.sort,
+    direction: preferences.direction, page, auto: preferences.auto};
+  const url = new URL(location.href);
+  const params = new URLSearchParams(url.hash.slice(1));
+  params.set('view', JSON.stringify(view));
+  url.hash = params.toString();
+  history.replaceState(null, '', url);
+}
+function restoreUrlScope(selection) {
+  const chosen = selection.selected.map(key => pipelines.find(pipeline => pipeline.key === key));
+  if (chosen.some(pipeline => !pipeline)) throw new Error('A pipeline in the dashboard link is unavailable or inaccessible.');
+  if (!chosen.length) throw new Error('Select at least one pipeline.');
+  return chosen;
+}
+function selectionMatchesScope(scope) {
+  return preferences.range === scope.range && preferences.release === (scope.release || '') &&
+    JSON.stringify([...preferences.selected].sort()) === JSON.stringify(scope.pipelines.map(p => p.key).sort()) &&
+    (scope.range !== 'custom' || (preferences.start === scope.start && preferences.end === scope.end));
+}
+function loadUrlSelection() {
+  try {
+    const applied = urlRestore.applied;
+    const scope = applied ? {...applied, pipelines: restoreUrlScope(applied), organization: authenticatedOrg} : makeScope();
+    begin('load', scope);
+  } catch (error) { $('settings').open = true; $('status').textContent = error.message; urlRestore = null; }
+}
 
 function notice(message) { storageMessages.add(message); $('storageNotice').textContent = [...storageMessages].join(' '); }
 function clearNotice(message) { storageMessages.delete(message); $('storageNotice').textContent = [...storageMessages].join(' '); }
@@ -32,6 +104,7 @@ function readPreferences() {
 function savePreferences() {
   try { localStorage.setItem(PREF_KEY, JSON.stringify(preferences)); }
   catch (_) { notice('Preferences could not be saved in browser storage.'); }
+  syncUrl();
 }
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -98,8 +171,10 @@ function cancelActive() {
 }
 function markDirty() {
   dirty = true; selectionVersion++;
+  urlRestore = null;
   cancelActive();
   scheduleRefresh();
+  syncUrl();
 }
 function formatDay(date) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
@@ -197,7 +272,11 @@ async function handleWorkerMessage(event) {
   if (msg.type === 'progress') { if (active?.kind === 'load') $('status').textContent = msg.text; return; }
   if (!active || msg.id !== active.id) return;
   if (msg.type === 'error') {
-    showError(msg.error); active = null; setBusy(false); makeWorker(); scheduleRefresh(); return;
+    const loadAfterReleaseFailure = active.kind === 'releases' && urlRestore;
+    showError(msg.error); active = null; setBusy(false); makeWorker();
+    if (loadAfterReleaseFailure) loadUrlSelection();
+    else scheduleRefresh();
+    return;
   }
   if (msg.type === 'discovered') {
     pipelines = msg.pipelines;
@@ -205,6 +284,21 @@ async function handleWorkerMessage(event) {
     renderPicker();
     $('status').textContent = 'Connected. Select pipelines and dates, then Apply.';
     if (failedOperation?.kind === 'discover') clearError();
+    if (urlRestore) {
+      try {
+        const applied = urlRestore.applied;
+        if (!urlRestore.selection.selected.length && !applied) {
+          urlRestore = null; scheduleRefresh(); return;
+        }
+        const selected = restoreUrlScope(urlRestore.selection.selected.length ? urlRestore.selection : applied);
+        if (applied) restoreUrlScope(applied);
+        begin('releases', {organization: authenticatedOrg, pipelines: selected});
+      } catch (error) {
+        $('settings').open = true; $('status').textContent = error.message;
+        urlRestore = null; scheduleRefresh();
+      }
+      return;
+    }
     scheduleRefresh(); return;
   }
   if (msg.type === 'releases') {
@@ -214,15 +308,23 @@ async function handleWorkerMessage(event) {
     if (failedOperation?.kind === 'releases') clearError();
     $('status').textContent = `Found ${msg.branches.length} release branch(es). Select a release and Apply.` +
       (msg.missing.length ? ' No completed builds found for: ' + msg.missing.join(', ') + '.' : '');
+    if (urlRestore) {
+      if (msg.missing.length) notice('No completed builds found while populating releases for: ' + msg.missing.join(', ') + '.');
+      loadUrlSelection();
+      return;
+    }
     scheduleRefresh(); return;
   }
   if (msg.type === 'loaded') {
     snapshot = msg.snapshot;
-    active = null; setBusy(false); dirty = false;
+    const restoring = !!urlRestore;
+    active = null; setBusy(false); dirty = restoring && !selectionMatchesScope(snapshot.scope);
     if (failedOperation?.kind === 'load') clearError();
     renderSnapshot();
-    $('settings').open = false;
-    $('status').textContent = 'Dashboard refreshed.';
+    if (!restoring) $('settings').open = false;
+    urlRestore = null;
+    $('status').textContent = dirty ? 'Dashboard refreshed. Apply pending selection changes to refresh.' : 'Dashboard refreshed.';
+    syncUrl();
     scheduleRefresh();
     await saveSnapshot(snapshot);
   }

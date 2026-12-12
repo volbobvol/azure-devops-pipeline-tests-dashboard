@@ -28,19 +28,24 @@ function isLaterExecution(execution, previous) {
 }
 function aggregate(scope, builds) {
   const groups = new Map();
+  const formatter = scope.timezone ? new Intl.DateTimeFormat('en-US', {timeZone: scope.timezone, year: 'numeric', month: '2-digit', day: '2-digit'}) : null;
+  const buildDay = formatter ? value => {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(value)).map(part => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  } : localDay;
   for (const build of builds) {
-    const branch = build.sourceBranch, day = localDay(build.finishTime);
+    const branch = build.sourceBranch, day = buildDay(build.finishTime);
     if (day < scope.start || day > scope.end || typeof branch !== 'string' || !/^refs\/heads\/release\/.+$/.test(branch)) continue;
     if (!groups.has(branch)) groups.set(branch, []);
     groups.get(branch).push(build);
   }
   const releases = [...groups].sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true})).map(([branch, items]) => {
-    const summary = aggregateBuilds(scope, items).testSummary;
+    const summary = aggregateBuilds(scope, items, buildDay).testSummary;
     return {branch, label: branch.slice('refs/heads/release/'.length), tests: summary.tests, passed: summary.passed, failed: summary.failed};
   });
-  return {...aggregateBuilds(scope, scope.release ? builds.filter(build => build.sourceBranch === scope.release) : builds), releases};
+  return {...aggregateBuilds(scope, scope.release ? builds.filter(build => build.sourceBranch === scope.release) : builds, buildDay), releases};
 }
-function aggregateBuilds(scope, builds) {
+function aggregateBuilds(scope, builds, buildDay = localDay) {
   const days = {};
   for (let d = new Date(scope.start + 'T12:00:00'); localDay(d) <= scope.end; d.setDate(d.getDate() + 1)) {
     days[localDay(d)] = {date: localDay(d), builds: 0, noTests: 0, passed: 0, failed: 0, other: 0};
@@ -48,7 +53,7 @@ function aggregateBuilds(scope, builds) {
   const latest = new Map(), rows = new Map(), seen = new Set();
   let latestBuild = null, latestRun = null;
   for (const build of builds) {
-    const key = build.pipeline.key, day = days[localDay(build.finishTime)];
+    const key = build.pipeline.key, day = days[buildDay(build.finishTime)];
     if (!day) continue;
     day.builds++;
     if (isLaterBuild(build, latest.get(key))) latest.set(key, build);
